@@ -16,6 +16,11 @@
 /include/ "sharp-pa23-pm8941.dtsi"
 /include/ "sharp-pa23-sdcc.dtsi"
 
+&memory_hole {
+    /* Match 303SH stock PIL layout (0x07b00000..0x0ff00000) + CAF pil_1 (0x05d00000..0x07b00000) */
+    qcom,memblock-remove = <0x5d00000 0xa200000>;
+};
+
 &soc {
     /*---------------------*/
     /* BLSP1 QUP0(BLSP#1)  */
