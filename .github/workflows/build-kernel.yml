@@ -44,6 +44,7 @@ jobs:
           rm -rf security/selinux
           cp -r /tmp/cancro-kernel/security/selinux security/selinux
           sed -i 's/__NFDBITS/BITS_PER_LONG/g' security/selinux/hooks.c
+          sed -i '/SOCK_DESTROY_BACKPORT/d' security/selinux/nlmsgtab.c
           rm -rf drivers/staging/prima
           cp -r /tmp/cancro-kernel/drivers/staging/prima drivers/staging/prima
           if ! grep -q 'drivers/staging/prima/Kconfig' drivers/staging/Kconfig; then
