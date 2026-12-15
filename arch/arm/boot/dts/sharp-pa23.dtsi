@@ -90,6 +90,13 @@
     };
 
     /*---------------------*/
+    /* WCNSS (match stock) */
+    /*---------------------*/
+    qcom,wcnss-wlan@fb000000 {
+        /delete-property/ qcom,wcnss-pm;
+    };
+
+    /*---------------------*/
     /* Audio (WCD9320 PA23)*/
     /*---------------------*/
     sound {
