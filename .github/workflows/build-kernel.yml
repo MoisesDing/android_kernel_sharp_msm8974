@@ -53,6 +53,12 @@ jobs:
           cp -r /tmp/sony-kernel/drivers/staging/prima drivers/staging/prima
           sed -i 's/^obj-\$(CONFIG_PRIMA_WLAN)/obj-$(CONFIG_PRONTO_WLAN)/' drivers/staging/prima/Makefile
           sed -i 's/^PANIC_ON_BUG := 1/PANIC_ON_BUG := 0/' drivers/staging/prima/Makefile
+          # PA23 (303SH) 2014-02-01 wcnss.mdt (MAAAAANAZW0003307, 1.5.1.2) rejects 8 newer TLVs added after Prima 3.1.0.1
+          python3 -c 'p="drivers/staging/prima/CORE/WDA/src/wlan_qct_wda.c"; s=open(p).read(); a="   /* QWLAN_HAL_CFG_ENABLE_ADAPTIVE_RX_DRAIN  */"; b="   wdiStartParams->usConfigBufferLen = (tANI_U8 *)tlvStruct - tlvStructStart ;"; assert a in s and b in s; s=s.replace(a,"#if 0\n"+a,1).replace(b,"#endif\n"+b,1); open(p,"w").write(s); print("Patched WDA TLVs OK")'
+          # Increase MAX_CFG_INI_ITEMS for stock 303SH WCNSS_qcom_cfg.ini (342 items) & use standard NV path
+          grep -rn "MAX_CFG_INI_ITEMS" drivers/staging/prima/CORE/HDD/ || true
+          sed -i 's/#define MAX_CFG_INI_ITEMS.*/#define MAX_CFG_INI_ITEMS   512/' drivers/staging/prima/CORE/HDD/inc/wlan_hdd_cfg.h || true
+          grep -rn "WLAN_HAL_VER_" drivers/staging/prima/CORE/ || true
           if ! grep -q 'drivers/staging/prima/Kconfig' drivers/staging/Kconfig; then
             sed -i '/^endif # STAGING/i source "drivers/staging/prima/Kconfig"\n' drivers/staging/Kconfig
           fi
