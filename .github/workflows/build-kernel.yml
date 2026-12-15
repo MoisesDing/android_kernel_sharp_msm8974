@@ -36,17 +36,21 @@ jobs:
           curl -fsSL https://raw.githubusercontent.com/LineageOS/android_device_qcom_common/cm-14.1/dtbtool/dtbtool.c -o /tmp/dtbtool.c
           gcc -O2 -o /tmp/dtbToolCM /tmp/dtbtool.c
 
-      - name: Import SELinux XPERMS v30 & Prima WLAN from LineageOS cancro cm-14.1
+      - name: Import SELinux XPERMS v30 (cancro cm-14.1) & Prima 3.2.3 WLAN (sony cm-11.0)
         run: |
           git clone --depth 1 --filter=blob:none --sparse -b cm-14.1 \
             https://github.com/LineageOS/android_kernel_xiaomi_cancro.git /tmp/cancro-kernel
-          git -C /tmp/cancro-kernel sparse-checkout set security/selinux drivers/staging/prima
+          git -C /tmp/cancro-kernel sparse-checkout set security/selinux
           rm -rf security/selinux
           cp -r /tmp/cancro-kernel/security/selinux security/selinux
           sed -i 's/__NFDBITS/BITS_PER_LONG/g' security/selinux/hooks.c
           sed -i '/SOCK_DESTROY_BACKPORT/d' security/selinux/nlmsgtab.c
+
+          git clone --depth 1 --filter=blob:none --sparse -b cm-11.0 \
+            https://github.com/CyanogenMod/android_kernel_sony_msm8974.git /tmp/sony-kernel
+          git -C /tmp/sony-kernel sparse-checkout set drivers/staging/prima
           rm -rf drivers/staging/prima
-          cp -r /tmp/cancro-kernel/drivers/staging/prima drivers/staging/prima
+          cp -r /tmp/sony-kernel/drivers/staging/prima drivers/staging/prima
           if ! grep -q 'drivers/staging/prima/Kconfig' drivers/staging/Kconfig; then
             sed -i '/^endif # STAGING/i source "drivers/staging/prima/Kconfig"\n' drivers/staging/Kconfig
           fi
