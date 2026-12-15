@@ -36,6 +36,22 @@ jobs:
           curl -fsSL https://raw.githubusercontent.com/LineageOS/android_device_qcom_common/cm-14.1/dtbtool/dtbtool.c -o /tmp/dtbtool.c
           gcc -O2 -o /tmp/dtbToolCM /tmp/dtbtool.c
 
+      - name: Import SELinux XPERMS v30 & Prima WLAN from LineageOS cancro cm-14.1
+        run: |
+          git clone --depth 1 --filter=blob:none --sparse -b cm-14.1 \
+            https://github.com/LineageOS/android_kernel_xiaomi_cancro.git /tmp/cancro-kernel
+          git -C /tmp/cancro-kernel sparse-checkout set security/selinux drivers/staging/prima
+          rm -rf security/selinux
+          cp -r /tmp/cancro-kernel/security/selinux security/selinux
+          rm -rf drivers/staging/prima
+          cp -r /tmp/cancro-kernel/drivers/staging/prima drivers/staging/prima
+          if ! grep -q 'drivers/staging/prima/Kconfig' drivers/staging/Kconfig; then
+            sed -i '/^endif # STAGING/i source "drivers/staging/prima/Kconfig"\n' drivers/staging/Kconfig
+          fi
+          if ! grep -q 'CONFIG_PRONTO_WLAN' drivers/staging/Makefile; then
+            printf '\nobj-$(CONFIG_PRIMA_WLAN)\t+= prima/\nobj-$(CONFIG_PRONTO_WLAN)\t+= prima/\n' >> drivers/staging/Makefile
+          fi
+
       - name: Apply modern host compatibility guards
         run: |
           if grep -q 'defined(@val)' kernel/timeconst.pl 2>/dev/null; then
@@ -65,7 +81,7 @@ jobs:
         run: |
           mkdir -p out/dtb_collect
           find out/arch/arm/boot -name '*.dtb' -exec cp -v {} out/dtb_collect/ \;
-          /tmp/dtbToolCM -2 -s 2048 -o out/dt.img -p out/scripts/dtc/ out/dtb_collect/
+          /tmp/dtbToolCM -s 2048 -o out/dt.img -p out/scripts/dtc/ out/dtb_collect/
           ls -lh out/arch/arm/boot/zImage out/dt.img out/dtb_collect/
 
       - name: Prepare artifacts
