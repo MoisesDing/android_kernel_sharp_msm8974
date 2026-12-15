@@ -53,8 +53,8 @@ jobs:
           cp -r /tmp/sony-kernel/drivers/staging/prima drivers/staging/prima
           sed -i 's/^obj-\$(CONFIG_PRIMA_WLAN)/obj-$(CONFIG_PRONTO_WLAN)/' drivers/staging/prima/Makefile
           sed -i 's/^PANIC_ON_BUG := 1/PANIC_ON_BUG := 0/' drivers/staging/prima/Makefile
-          # PA23 (303SH) 2014-02-01 wcnss.mdt (MAAAAANAZW0003307, 1.5.1.2) rejects 8 newer TLVs added after Prima 3.1.0.1
-          python3 -c 'p="drivers/staging/prima/CORE/WDA/src/wlan_qct_wda.c"; s=open(p).read(); a="   /* QWLAN_HAL_CFG_ENABLE_ADAPTIVE_RX_DRAIN  */"; b="   wdiStartParams->usConfigBufferLen = (tANI_U8 *)tlvStruct - tlvStructStart ;"; assert a in s and b in s; s=s.replace(a,"#if 0\n"+a,1).replace(b,"#endif\n"+b,1); open(p,"w").write(s); print("Patched WDA TLVs OK")'
+          # PA23 (303SH) 2014-02-01 wcnss.mdt (MAAAAANAZW0003307, 1.5.1.2) only supports CFG TLV IDs 0..111 (trim MWS_COEX/SAR 117..164 & post-3.1.0.1 112..115/165..169)
+          python3 -c 'p="drivers/staging/prima/CORE/WDA/src/wlan_qct_wda.c"; s=open(p).read(); a1="   for (i = 0; i < QWLAN_HAL_CFG_MWS_COEX_MAX_VICTIM; i++)"; b1="   /* QWLAN_HAL_CFG_WCNSS_API_VERSION */"; a2="   /* QWLAN_HAL_CFG_ENABLE_ADAPTIVE_RX_DRAIN  */"; b2="   wdiStartParams->usConfigBufferLen = (tANI_U8 *)tlvStruct - tlvStructStart ;"; assert all(x in s for x in (a1,b1,a2,b2)); s=s.replace(a1,"#if 0\n"+a1,1).replace(b1,"#endif\n   (void)i;\n"+b1,1).replace(a2,"#if 0\n"+a2,1).replace(b2,"#endif\n"+b2,1); open(p,"w").write(s); print("Patched WDA TLVs (max ID <= 111) OK")'
           # Increase MAX_CFG_INI_ITEMS for stock 303SH WCNSS_qcom_cfg.ini (342 items) & use standard NV path
           grep -rn "MAX_CFG_INI_ITEMS" drivers/staging/prima/CORE/HDD/ || true
           sed -i 's/#define MAX_CFG_INI_ITEMS.*/#define MAX_CFG_INI_ITEMS   512/' drivers/staging/prima/CORE/HDD/inc/wlan_hdd_cfg.h || true
