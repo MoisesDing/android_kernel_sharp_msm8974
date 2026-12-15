@@ -23,6 +23,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             bc bison flex build-essential libssl-dev \
             device-tree-compiler cpio kmod python3 libncurses5-dev
+          sudo apt-get install -y --no-install-recommends python2 || true
 
       - name: Fetch ARM32 GCC 4.9 toolchain (LineageOS)
         run: |
@@ -40,6 +41,10 @@ jobs:
           if grep -q 'defined(@val)' kernel/timeconst.pl 2>/dev/null; then
             sed -i 's/defined(@val)/@val/g' kernel/timeconst.pl
           fi
+          if [ -x /usr/bin/python2 ]; then
+            mkdir -p /tmp/py2bin
+            ln -sf /usr/bin/python2 /tmp/py2bin/python
+          fi
 
       - name: Configure and compile kernel (pa23_defconfig)
         run: |
@@ -49,9 +54,12 @@ jobs:
           export CROSS_COMPILE=/tmp/gcc49/bin/arm-linux-androideabi-
           export KBUILD_BUILD_USER=pa23
           export KBUILD_BUILD_HOST=github-actions
+          if [ -d /tmp/py2bin ]; then
+            export PATH="/tmp/py2bin:$PATH"
+          fi
 
-          make O=out HOSTCC="gcc -fcommon" pa23_defconfig
-          make O=out HOSTCC="gcc -fcommon" -j$(nproc) zImage dtbs
+          make O=out HOSTCC="gcc -fcommon" CC="${CROSS_COMPILE}gcc" pa23_defconfig
+          make O=out HOSTCC="gcc -fcommon" CC="${CROSS_COMPILE}gcc" -j$(nproc) zImage dtbs
 
       - name: Pack Qualcomm QCDT dt.img
         run: |
