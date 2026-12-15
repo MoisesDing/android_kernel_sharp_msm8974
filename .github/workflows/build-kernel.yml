@@ -51,6 +51,8 @@ jobs:
           git -C /tmp/sony-kernel sparse-checkout set drivers/staging/prima
           rm -rf drivers/staging/prima
           cp -r /tmp/sony-kernel/drivers/staging/prima drivers/staging/prima
+          sed -i 's/^obj-\$(CONFIG_PRIMA_WLAN)/obj-$(CONFIG_PRONTO_WLAN)/' drivers/staging/prima/Makefile
+          sed -i 's/^PANIC_ON_BUG := 1/PANIC_ON_BUG := 0/' drivers/staging/prima/Makefile
           if ! grep -q 'drivers/staging/prima/Kconfig' drivers/staging/Kconfig; then
             sed -i '/^endif # STAGING/i source "drivers/staging/prima/Kconfig"\n' drivers/staging/Kconfig
           fi
