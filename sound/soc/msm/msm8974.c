@@ -123,8 +123,9 @@ static struct wcd9xxx_mbhc_config mbhc_cfg = {
 	.mclk_rate = TAIKO_EXT_CLK_RATE,
 	.gpio = 0,
 	.gpio_irq = 0,
-	.gpio_level_insert = 1,
-	.detect_extn_cable = true,
+	/* Sharp 303SH (PA23): active-low headset insert, disable extn cable */
+	.gpio_level_insert = 0,
+	.detect_extn_cable = false,
 	.micbias_enable_flags = 1 << MBHC_MICBIAS_ENABLE_THRESHOLD_HEADSET,
 	.insert_detect = true,
 	.swap_gnd_mic = NULL,
@@ -238,11 +239,9 @@ static int msm8974_liquid_ext_spk_power_amp_init(void)
 									"qcom,ext-spk-amp");
 
 			if (IS_ERR(ext_spk_amp_regulator)) {
-				pr_err("%s: Cannot get regulator %s.\n",
+				pr_info("%s: No regulator %s (PA23 uses GPIO-only ext spk amp)\n",
 					__func__, "qcom,ext-spk-amp");
-
-				gpio_free(ext_spk_amp_gpio);
-				return PTR_ERR(ext_spk_amp_regulator);
+				ext_spk_amp_regulator = NULL;
 			}
 		}
 	}
@@ -289,7 +288,7 @@ static void msm8974_liquid_ext_ult_spk_power_amp_enable(u32 on)
 static void msm8974_liquid_ext_spk_power_amp_enable(u32 on)
 {
 	if (on) {
-		if (regulator_enable(ext_spk_amp_regulator))
+		if (ext_spk_amp_regulator && regulator_enable(ext_spk_amp_regulator))
 			pr_err("%s: enable failed ext_spk_amp_reg\n",
 				__func__);
 		gpio_direction_output(ext_spk_amp_gpio, on);
@@ -298,7 +297,8 @@ static void msm8974_liquid_ext_spk_power_amp_enable(u32 on)
 			     EXT_CLASS_D_EN_DELAY + EXT_CLASS_D_DELAY_DELTA);
 	} else {
 		gpio_direction_output(ext_spk_amp_gpio, on);
-		regulator_disable(ext_spk_amp_regulator);
+		if (ext_spk_amp_regulator)
+			regulator_disable(ext_spk_amp_regulator);
 		/*time takes disable the external power amplifier*/
 		usleep_range(EXT_CLASS_D_DIS_DELAY,
 			     EXT_CLASS_D_DIS_DELAY + EXT_CLASS_D_DELAY_DELTA);
@@ -413,14 +413,19 @@ static int msm8974_liquid_ext_spk_power_amp_on(u32 spk)
 			 __func__, spk);
 
 		msm8974_ext_spk_pamp |= spk;
-		if ((msm8974_ext_spk_pamp & LO_1_SPK_AMP) &&
+		if (!msm8974_liquid_dock_dev) {
+			/* Sharp 303SH (PA23): differential speaker on LINEOUT2/4 */
+			if ((msm8974_ext_spk_pamp & LO_2_SPK_AMP) &&
+			    ext_spk_amp_gpio >= 0)
+				msm8974_liquid_ext_spk_power_amp_enable(1);
+		} else if ((msm8974_ext_spk_pamp & LO_1_SPK_AMP) &&
 		    (msm8974_ext_spk_pamp & LO_3_SPK_AMP) &&
 		    (msm8974_ext_spk_pamp & LO_2_SPK_AMP) &&
-		    (msm8974_ext_spk_pamp & LO_4_SPK_AMP))
+		    (msm8974_ext_spk_pamp & LO_4_SPK_AMP)) {
 			if (ext_spk_amp_gpio >= 0 &&
-			    msm8974_liquid_dock_dev &&
 			    msm8974_liquid_dock_dev->dock_plug_det == 0)
 				msm8974_liquid_ext_spk_power_amp_enable(1);
+		}
 		rc = 0;
 	} else  {
 		pr_err("%s: Invalid external speaker ampl. spk = 0x%x\n",
@@ -490,8 +495,8 @@ static void msm8974_liquid_ext_spk_power_amp_off(u32 spk)
 		msm8974_ext_spk_pamp &= ~spk;
 		if (!msm8974_ext_spk_pamp) {
 			if (ext_spk_amp_gpio >= 0 &&
-				msm8974_liquid_dock_dev != NULL &&
-				msm8974_liquid_dock_dev->dock_plug_det == 0)
+			    (!msm8974_liquid_dock_dev ||
+			     msm8974_liquid_dock_dev->dock_plug_det == 0))
 				msm8974_liquid_ext_spk_power_amp_enable(0);
 		}
 

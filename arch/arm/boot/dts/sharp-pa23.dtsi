@@ -52,4 +52,74 @@
         };
     };
 
+    /*---------------------*/
+    /* BLSP2 QUP6(BLSP#12) */
+    /*---------------------*/
+    i2c_12: i2c@f9968000 {
+        cell-index = <12>;
+        compatible = "qcom,i2c-qup";
+        reg = <0xf9968000 0x1000>;
+        #address-cells = <1>;
+        #size-cells = <0>;
+        reg-names = "qup_phys_addr";
+        interrupts = <0 106 0>;
+        interrupt-names = "qup_err_intr";
+        qcom,i2c-bus-freq = <384000>;
+        qcom,i2c-src-freq = <50000000>;
+        qcom,master-id = <84>;
+        qcom,sda-gpio = <&msmgpio 87 0>;
+        qcom,scl-gpio = <&msmgpio 88 0>;
+        status = "ok";
+
+        mpu9150@68 {
+            status = "ok";
+            reg = <0x68>;
+            compatible = "InvenSense,mpu9150";
+            interrupt-parent = <&msmgpio>;
+            interrupts = <66 1>;
+            device_id = <3>;
+            int_config = <0>;
+            level_shifter = <1>;
+            orientation = <1 0 0 0 1 0 0 0 1>;
+            sec_slave_type = <2>;
+            sec_slave_id = <19>;
+            secondary_i2c_addr = <0x0c>;
+            secondary_orientation = <1 0 0 0 1 0 0 0 1>;
+            key = <0xdd 0x16 0xcd 0x07 0xd9 0xba 0x97 0x37 0xce 0xfe 0x23 0x90 0xe1 0x66 0x2f 0x32>;
+        };
+    };
+
+    /*---------------------*/
+    /* Audio (WCD9320 PA23)*/
+    /*---------------------*/
+    sound {
+        qcom,audio-routing =
+            "RX_BIAS", "MCLK",
+            "LDO_H", "MCLK",
+            "AIF4 MAD", "MCLK",
+            "Lineout_2 amp", "LINEOUT2",
+            "Lineout_4 amp", "LINEOUT4",
+            "AMIC2", "MIC BIAS2 External",
+            "MIC BIAS2 External", "Headset Mic",
+            "AMIC3", "MIC BIAS1 External",
+            "MIC BIAS1 External", "Handset Mic",
+            "AMIC4", "MIC BIAS3 External",
+            "MIC BIAS3 External", "Secondary Mic";
+        qcom,ext-spk-amp-gpio = <&pm8941_gpios 4 0>;
+        qcom,us-euro-gpios = <&pm8941_gpios 20 0>;
+        qcom,cdc-micbias2-headset-only;
+    };
+
+};
+
+&slim_msm {
+    taiko_codec {
+        qcom,cdc-micbias1-ext-cap;
+        qcom,cdc-micbias3-ext-cap;
+        qcom,cdc-micbias4-ext-cap;
+        cdc-vdd-spkdrv-supply = <&pm8941_boost>;
+        qcom,cdc-vdd-spkdrv-voltage = <5000000 5000000>;
+        qcom,cdc-vdd-spkdrv-current = <1250000>;
+        qcom,cdc-on-demand-supplies = "cdc-vdd-spkdrv";
+    };
 };
