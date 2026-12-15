@@ -1,0 +1,78 @@
+name: Build Sharp 303SH (PA23) Kernel
+
+on:
+  push:
+    branches:
+      - pa23-los14
+      - mkm
+      - caf
+  workflow_dispatch:
+
+jobs:
+  build-kernel:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout kernel source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison flex build-essential libssl-dev \
+            device-tree-compiler cpio kmod python3 libncurses5-dev
+
+      - name: Fetch ARM32 GCC 4.9 toolchain (LineageOS)
+        run: |
+          git clone --depth 1 \
+            https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_arm_arm-linux-androideabi-4.9.git \
+            /tmp/gcc49
+
+      - name: Build dtbToolCM
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/LineageOS/android_device_qcom_common/cm-14.1/dtbtool/dtbtool.c -o /tmp/dtbtool.c
+          gcc -O2 -o /tmp/dtbToolCM /tmp/dtbtool.c
+
+      - name: Apply modern host compatibility guards
+        run: |
+          if grep -q 'defined(@val)' kernel/timeconst.pl 2>/dev/null; then
+            sed -i 's/defined(@val)/@val/g' kernel/timeconst.pl
+          fi
+
+      - name: Configure and compile kernel (pa23_defconfig)
+        run: |
+          mkdir -p out
+          export ARCH=arm
+          export SUBARCH=arm
+          export CROSS_COMPILE=/tmp/gcc49/bin/arm-linux-androideabi-
+          export KBUILD_BUILD_USER=pa23
+          export KBUILD_BUILD_HOST=github-actions
+
+          make O=out HOSTCC="gcc -fcommon" pa23_defconfig
+          make O=out HOSTCC="gcc -fcommon" -j$(nproc) zImage dtbs
+
+      - name: Pack Qualcomm QCDT dt.img
+        run: |
+          mkdir -p out/dtb_collect
+          find out/arch/arm/boot -name '*.dtb' -exec cp -v {} out/dtb_collect/ \;
+          /tmp/dtbToolCM -2 -s 2048 -o out/dt.img -p out/scripts/dtc/ out/dtb_collect/
+          ls -lh out/arch/arm/boot/zImage out/dt.img out/dtb_collect/
+
+      - name: Prepare artifacts
+        run: |
+          mkdir -p artifact
+          cp out/arch/arm/boot/zImage artifact/zImage
+          cp out/dt.img artifact/dt.img
+          cp out/.config artifact/kernel.config
+          cp out/dtb_collect/*.dtb artifact/
+          (cd artifact && sha256sum * > SHA256SUMS.txt)
+          cat artifact/SHA256SUMS.txt
+
+      - name: Upload kernel artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: pa23-kernel-${{ github.sha }}
+          path: artifact/
+          retention-days: 30
