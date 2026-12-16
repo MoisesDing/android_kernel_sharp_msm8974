@@ -1,0 +1,41 @@
+name: Build Sharp 303SH (PA23) Native HALs
+
+on:
+  push:
+    branches:
+      - pa23-los14
+    paths:
+      - '.github/hal/**'
+      - '.github/workflows/build-hal.yml'
+  workflow_dispatch:
+
+jobs:
+  build-hal:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Build native PA23 sensors.msm8974.so (Android NDK ARM32)
+        run: |
+          NDK_CLANG=$(find /usr/local/lib/android/sdk/ndk -name 'armv7a-linux-androideabi24-clang' 2>/dev/null | sort -V | tail -n 1)
+          mkdir -p /tmp/hal_inc/hardware /tmp/hal_inc/cutils /tmp/hal_inc/system artifact
+          curl -fsSL https://raw.githubusercontent.com/LineageOS/android_hardware_libhardware/cm-14.1/include/hardware/hardware.h -o /tmp/hal_inc/hardware/hardware.h
+          curl -fsSL https://raw.githubusercontent.com/LineageOS/android_hardware_libhardware/cm-14.1/include/hardware/sensors.h -o /tmp/hal_inc/hardware/sensors.h
+          curl -fsSL https://raw.githubusercontent.com/LineageOS/android_system_core/cm-14.1/include/cutils/native_handle.h -o /tmp/hal_inc/cutils/native_handle.h
+          curl -fsSL https://raw.githubusercontent.com/LineageOS/android_system_core/cm-14.1/include/system/graphics.h -o /tmp/hal_inc/system/graphics.h
+          "$NDK_CLANG" -shared -fPIC -O2 -Wall -Wextra \
+            -I/tmp/hal_inc \
+            -Wl,-soname,sensors.msm8974.so \
+            .github/hal/sensors_pa23.c \
+            -o artifact/sensors.msm8974.so -llog -lm
+          (cd artifact && sha256sum * > SHA256SUMS.txt)
+          cat artifact/SHA256SUMS.txt
+
+      - name: Upload HAL artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: pa23-hal-${{ github.sha }}
+          path: artifact/
+          retention-days: 30
