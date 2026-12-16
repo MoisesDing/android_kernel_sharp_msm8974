@@ -101,6 +101,7 @@ jobs:
           curl -fsSL https://raw.githubusercontent.com/LineageOS/android_hardware_libhardware/cm-14.1/include/hardware/hardware.h -o /tmp/hal_inc/hardware/hardware.h
           curl -fsSL https://raw.githubusercontent.com/LineageOS/android_hardware_libhardware/cm-14.1/include/hardware/sensors.h -o /tmp/hal_inc/hardware/sensors.h
           curl -fsSL https://raw.githubusercontent.com/LineageOS/android_system_core/cm-14.1/include/cutils/native_handle.h -o /tmp/hal_inc/cutils/native_handle.h
+          curl -fsSL https://raw.githubusercontent.com/LineageOS/android_system_core/cm-14.1/include/system/graphics.h -o /tmp/hal_inc/system/graphics.h
           "$NDK_CLANG" -shared -fPIC -O2 -Wall -Wextra \
             -I/tmp/hal_inc \
             -Wl,-soname,sensors.msm8974.so \
