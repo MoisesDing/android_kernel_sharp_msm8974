@@ -28,7 +28,7 @@
 #define ALOGW(...) __android_log_print(ANDROID_LOG_WARN,  LOG_TAG, __VA_ARGS__)
 #define ALOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 
-#define MPU_SYSFS "/sys/bus/i2c/devices/12-0068"
+#define MPU_SYSFS "/sys/bus/i2c/devices/12-0068/invensense/mpu"
 #define PROX_DEV  "/dev/proximity_dev"
 #define SHDISP_DEV "/dev/shdisp"
 
@@ -170,6 +170,9 @@ typedef struct {
     int flush_pending[NUM_SENSORS];
 
     int mpu_present;
+    int compass_input_fd;
+    int mag_pending_x, mag_pending_y, mag_pending_z;
+    int mag_has_sample;
     int prox_fd;
     int prox_input_fd;
     int shdisp_fd;
@@ -232,8 +235,8 @@ static void refresh_mpu_scales(pa23_sensors_ctx_t *ctx) {
         if (g >= 2 && g <= 16)
             ctx->accl_scale = (float)g * 9.80665f / 32768.0f;
     }
-    /* fsr prints 250, 500, 1000, or 2000 (dps) */
-    if (read_sysfs_str(MPU_SYSFS "/fsr", buf, sizeof(buf)) > 0) {
+    /* gyro_fs prints 250, 500, 1000, or 2000 (dps) */
+    if (read_sysfs_str(MPU_SYSFS "/gyro_fs", buf, sizeof(buf)) > 0) {
         int dps = atoi(buf);
         if (dps >= 250 && dps <= 2000)
             ctx->gyro_scale = ((float)dps * (float)M_PI / 180.0f) / 32768.0f;
@@ -272,11 +275,16 @@ static int handle_to_idx(int handle) {
 static void update_mpu_power(pa23_sensors_ctx_t *ctx) {
     if (!ctx->mpu_present) return;
     int any = ctx->enabled[ID_ACCEL] || ctx->enabled[ID_GYRO] || ctx->enabled[ID_MAG];
+    /* inv_gyro requires enable=0 before changing sensor enable flags */
+    write_sysfs_str(MPU_SYSFS "/enable", "0");
     if (any) {
         write_sysfs_str(MPU_SYSFS "/power_state", "1");
         write_sysfs_str(MPU_SYSFS "/accl_enable", ctx->enabled[ID_ACCEL] ? "1" : "0");
         write_sysfs_str(MPU_SYSFS "/gyro_enable", ctx->enabled[ID_GYRO] ? "1" : "0");
         write_sysfs_str(MPU_SYSFS "/compass_enable", ctx->enabled[ID_MAG] ? "1" : "0");
+        if (ctx->enabled[ID_MAG]) {
+            write_sysfs_str(MPU_SYSFS "/enable", "1");
+        }
         refresh_mpu_scales(ctx);
     } else {
         write_sysfs_str(MPU_SYSFS "/accl_enable", "0");
@@ -450,30 +458,39 @@ static int pa23_poll(struct sensors_poll_device_t *dev, sensors_event_t *data, i
             }
         }
 
-        /* 3. Magnetometer (AK8975, 0.3 uT/LSB) */
-        if (ctx->enabled[ID_MAG] && ctx->mpu_present && n < count) {
+        /* 3. Magnetometer (AK8975 via INV_COMPASS input, 0.3 uT/LSB) */
+        if (ctx->enabled[ID_MAG] && ctx->compass_input_fd >= 0 && n < count) {
             any_enabled = 1;
+            struct input_event ev;
+            while (read(ctx->compass_input_fd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) {
+                if (ev.type == EV_REL) {
+                    if (ev.code == REL_X) ctx->mag_pending_x = ev.value;
+                    else if (ev.code == REL_Y) ctx->mag_pending_y = ev.value;
+                    else if (ev.code == REL_Z) ctx->mag_pending_z = ev.value;
+                } else if (ev.type == EV_SYN && ev.code == SYN_REPORT) {
+                    ctx->mag_has_sample = 1;
+                }
+            }
             int64_t dt = now - ctx->last_ns[ID_MAG];
             int64_t mag_delay = ctx->delay_ns[ID_MAG] < 20000000LL ? 20000000LL : ctx->delay_ns[ID_MAG];
-            if (dt >= mag_delay) {
-                int rx, ry, rz;
-                if (read_mpu_vec("raw_compass", &rx, &ry, &rz) == 0) {
-                    float v[3];
-                    apply_mat(ctx->mag_mat, rx * 0.3f, ry * 0.3f, rz * 0.3f, v);
-                    memset(&data[n], 0, sizeof(sensors_event_t));
-                    data[n].version = sizeof(sensors_event_t);
-                    data[n].sensor = HANDLE_MAG;
-                    data[n].type = SENSOR_TYPE_MAGNETIC_FIELD;
-                    data[n].timestamp = now;
-                    data[n].magnetic.x = v[0];
-                    data[n].magnetic.y = v[1];
-                    data[n].magnetic.z = v[2];
-                    data[n].magnetic.status = SENSOR_STATUS_ACCURACY_MEDIUM;
-                    n++;
-                }
+            if (ctx->mag_has_sample && dt >= mag_delay) {
+                float v[3];
+                apply_mat(ctx->mag_mat, ctx->mag_pending_x * 0.3f,
+                          ctx->mag_pending_y * 0.3f, ctx->mag_pending_z * 0.3f, v);
+                memset(&data[n], 0, sizeof(sensors_event_t));
+                data[n].version = sizeof(sensors_event_t);
+                data[n].sensor = HANDLE_MAG;
+                data[n].type = SENSOR_TYPE_MAGNETIC_FIELD;
+                data[n].timestamp = now;
+                data[n].magnetic.x = v[0];
+                data[n].magnetic.y = v[1];
+                data[n].magnetic.z = v[2];
+                data[n].magnetic.status = SENSOR_STATUS_ACCURACY_MEDIUM;
+                ctx->mag_has_sample = 0;
                 ctx->last_ns[ID_MAG] = now;
-            } else if (mag_delay - dt < next_wait_ns) {
-                next_wait_ns = mag_delay - dt;
+                n++;
+            } else if (mag_delay < next_wait_ns) {
+                next_wait_ns = mag_delay;
             }
         }
 
@@ -564,6 +581,7 @@ static int pa23_poll(struct sensors_poll_device_t *dev, sensors_event_t *data, i
 static int pa23_close(struct hw_device_t *dev) {
     pa23_sensors_ctx_t *ctx = (pa23_sensors_ctx_t *)dev;
     if (ctx) {
+        if (ctx->compass_input_fd >= 0) close(ctx->compass_input_fd);
         if (ctx->prox_fd >= 0) close(ctx->prox_fd);
         if (ctx->prox_input_fd >= 0) close(ctx->prox_input_fd);
         if (ctx->shdisp_fd >= 0) close(ctx->shdisp_fd);
@@ -600,13 +618,14 @@ static int pa23_open_sensors(const struct hw_module_t *module, const char *id,
         load_matrix("compass_matrix", ctx->mag_mat);
         refresh_mpu_scales(ctx);
     }
+    ctx->compass_input_fd = find_input_by_name("INV_COMPASS");
     ctx->prox_fd = open(PROX_DEV, O_RDWR);
     ctx->prox_input_fd = find_input_by_name("proximity");
     ctx->shdisp_fd = open(SHDISP_DEV, O_RDWR);
     ctx->last_prox = 5.0f;
 
-    ALOGI("PA23 Sensors HAL opened: mpu=%d prox_fd=%d prox_in=%d shdisp_fd=%d",
-          ctx->mpu_present, ctx->prox_fd, ctx->prox_input_fd, ctx->shdisp_fd);
+    ALOGI("PA23 Sensors HAL opened: mpu=%d mag_in=%d prox_fd=%d prox_in=%d shdisp_fd=%d",
+          ctx->mpu_present, ctx->compass_input_fd, ctx->prox_fd, ctx->prox_input_fd, ctx->shdisp_fd);
 
     ctx->device.common.tag     = HARDWARE_DEVICE_TAG;
     ctx->device.common.version = SENSORS_DEVICE_API_VERSION_1_0;
