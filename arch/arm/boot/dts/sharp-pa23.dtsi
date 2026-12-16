@@ -15,6 +15,7 @@
 /include/ "sharp-pa23-pm8841.dtsi"
 /include/ "sharp-pa23-pm8941.dtsi"
 /include/ "sharp-pa23-sdcc.dtsi"
+/include/ "sharp-pa23-camera.dtsi"
 
 &memory_hole {
     /* Match 303SH stock PIL layout (0x07b00000..0x0ff00000) + CAF pil_1 (0x05d00000..0x07b00000) */
