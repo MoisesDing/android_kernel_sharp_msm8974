@@ -83,6 +83,7 @@ jobs:
           # Match both lowercase and uppercase compatible strings in DT & guard optional 8941_l18 regulator_get
           sed -i 's|{ \.compatible = "InvenSense,MPU9150",},|{ .compatible = "InvenSense,MPU9150",}, { .compatible = "InvenSense,mpu9150",},|' drivers/sharp/shmds/mpu9150/inv_gyro.c
           sed -i 's|msdrv_vreg_8941_l18 = regulator_get(st->inv_dev, "8941_l18");|msdrv_vreg_8941_l18 = regulator_get(st->inv_dev, "8941_l18");\n\tif (IS_ERR_OR_NULL(msdrv_vreg_8941_l18)) return;|' drivers/sharp/shmds/mpu9150/inv_gyro.c
+          sed -i 's/^inline s64 get_time_ns/s64 get_time_ns/' drivers/sharp/shmds/mpu9150/inv_gyro.h drivers/sharp/shmds/mpu9150/inv_gyro.c
           sed -i 's|^#source "drivers/sharp/shmds/Kconfig"|source "drivers/sharp/shmds/Kconfig"|' drivers/sharp/Kconfig
           if ! grep -q '^source "drivers/sharp/shmds/Kconfig"' drivers/sharp/Kconfig; then
             sed -i '/^endmenu/i source "drivers/sharp/shmds/Kconfig"\n' drivers/sharp/Kconfig
