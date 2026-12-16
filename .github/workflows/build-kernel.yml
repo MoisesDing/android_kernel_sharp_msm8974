@@ -75,6 +75,7 @@ jobs:
           cp -r /tmp/sharp303sh-kernel/drivers/sharp/shmds drivers/sharp/shmds
           cp /tmp/sharp303sh-kernel/include/sharp/shmds_driver.h include/sharp/
           cp /tmp/sharp303sh-kernel/include/sharp/shmds_driver_mpu.h include/sharp/
+          cp /tmp/sharp303sh-kernel/include/sharp/mpu9150.h include/sharp/
           # Guard earlysuspend & remove unused mach/cpuidle.h for CAF 3.4.113 compat
           sed -i 's|#include <linux/earlysuspend.h>|#ifdef CONFIG_HAS_EARLYSUSPEND\n#include <linux/earlysuspend.h>\n#endif|' drivers/sharp/shmds/mpu9150/inv_gyro.c drivers/sharp/shmds/mpu9150/inv_gyro.h
           sed -i 's|struct early_suspend early_suspend;|#ifdef CONFIG_HAS_EARLYSUSPEND\n\tstruct early_suspend early_suspend;\n#endif|' drivers/sharp/shmds/mpu9150/inv_gyro.h
