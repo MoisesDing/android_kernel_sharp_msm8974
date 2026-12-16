@@ -82,12 +82,32 @@ jobs:
           # Match both lowercase and uppercase compatible strings in DT & guard optional 8941_l18 regulator_get
           sed -i 's|{ \.compatible = "InvenSense,MPU9150",},|{ .compatible = "InvenSense,MPU9150",}, { .compatible = "InvenSense,mpu9150",},|' drivers/sharp/shmds/mpu9150/inv_gyro.c
           sed -i 's|msdrv_vreg_8941_l18 = regulator_get(st->inv_dev, "8941_l18");|msdrv_vreg_8941_l18 = regulator_get(st->inv_dev, "8941_l18");\n\tif (IS_ERR_OR_NULL(msdrv_vreg_8941_l18)) return;|' drivers/sharp/shmds/mpu9150/inv_gyro.c
-          if ! grep -q 'drivers/sharp/shmds/Kconfig' drivers/sharp/Kconfig; then
+          sed -i 's|^#source "drivers/sharp/shmds/Kconfig"|source "drivers/sharp/shmds/Kconfig"|' drivers/sharp/Kconfig
+          if ! grep -q '^source "drivers/sharp/shmds/Kconfig"' drivers/sharp/Kconfig; then
             sed -i '/^endmenu/i source "drivers/sharp/shmds/Kconfig"\n' drivers/sharp/Kconfig
           fi
           if ! grep -q 'sharp/shmds/' drivers/Makefile; then
             printf '\nobj-$(CONFIG_SHMDS)\t+= sharp/shmds/\n' >> drivers/Makefile
           fi
+
+      - name: Build native PA23 sensors.msm8974.so HAL (Android NDK ARM32)
+        run: |
+          NDK_CLANG=$(find /usr/local/lib/android/sdk/ndk -name 'armv7a-linux-androideabi24-clang' 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "$NDK_CLANG" ]; then
+            NDK_CLANG=$(find /usr/local/lib/android/sdk/ndk -name 'armv7a-linux-androideabi*-clang' 2>/dev/null | sort -V | tail -n 1)
+          fi
+          echo "Using NDK clang: $NDK_CLANG"
+          mkdir -p /tmp/hal_inc/hardware /tmp/hal_inc/cutils /tmp/hal_inc/system
+          curl -fsSL https://raw.githubusercontent.com/LineageOS/android_hardware_libhardware/cm-14.1/include/hardware/hardware.h -o /tmp/hal_inc/hardware/hardware.h
+          curl -fsSL https://raw.githubusercontent.com/LineageOS/android_hardware_libhardware/cm-14.1/include/hardware/sensors.h -o /tmp/hal_inc/hardware/sensors.h
+          curl -fsSL https://raw.githubusercontent.com/LineageOS/android_system_core/cm-14.1/include/cutils/native_handle.h -o /tmp/hal_inc/cutils/native_handle.h
+          "$NDK_CLANG" -shared -fPIC -O2 -Wall -Wextra \
+            -I/tmp/hal_inc \
+            -Wl,-soname,sensors.msm8974.so \
+            .github/hal/sensors_pa23.c \
+            -o /tmp/sensors.msm8974.so -llog -lm
+          file /tmp/sensors.msm8974.so
+          ls -lh /tmp/sensors.msm8974.so
 
       - name: Apply modern host compatibility guards
         run: |
@@ -112,6 +132,7 @@ jobs:
           fi
 
           make O=out HOSTCC="gcc -fcommon" CC="${CROSS_COMPILE}gcc" pa23_defconfig
+          grep -E "^CONFIG_SHMDS=y$|^CONFIG_MPU_SENSORS_MPU9150=y$|^CONFIG_SHMDS_POLARITY_1=y$" out/.config
           make O=out HOSTCC="gcc -fcommon" CC="${CROSS_COMPILE}gcc" -j$(nproc) zImage dtbs
 
       - name: Pack Qualcomm QCDT dt.img
@@ -128,6 +149,7 @@ jobs:
           cp out/dt.img artifact/dt.img
           cp out/.config artifact/kernel.config
           cp out/dtb_collect/*.dtb artifact/
+          cp /tmp/sensors.msm8974.so artifact/sensors.msm8974.so
           (cd artifact && sha256sum * > SHA256SUMS.txt)
           cat artifact/SHA256SUMS.txt
 
