@@ -82,9 +82,7 @@ jobs:
           rm -rf drivers/staging/android/uapi
           cp -r /tmp/virgo-kernel/drivers/staging/android/uapi drivers/staging/android/uapi
 
-          # 3. SDCardFS (lineage-18.1)
-          rm -rf fs/sdcardfs
-          cp -r /tmp/virgo-kernel/fs/sdcardfs fs/sdcardfs
+          # 3. Storage: keep native FUSE (CONFIG_FUSE_FS=y, disable legacy sdcardfs)
 
           # 4. Syscalls & Proc: memfd_create (385), getrandom (384), seccomp (383), timerslack_ns
           mkdir -p include/uapi/linux
@@ -192,8 +190,9 @@ jobs:
           fi
 
           make O=out HOSTCC="gcc -fcommon" CC="${CROSS_COMPILE}gcc" pa23_defconfig
-          grep -E "^CONFIG_SHMDS=y$|^CONFIG_MPU_SENSORS_MPU9150=y$|^CONFIG_SHMDS_POLARITY_1=y$|^CONFIG_PROC_DEVICETREE=y$|^CONFIG_SECCOMP=y$|^CONFIG_SDCARD_FS=y$|^CONFIG_ANDROID_BINDER_DEVICES=" out/.config
+          grep -E "^CONFIG_SHMDS=y$|^CONFIG_MPU_SENSORS_MPU9150=y$|^CONFIG_SHMDS_POLARITY_1=y$|^CONFIG_PROC_DEVICETREE=y$|^CONFIG_SECCOMP=y$|^CONFIG_FUSE_FS=y$|^CONFIG_ANDROID_BINDER_DEVICES=" out/.config
           ! grep -q "^CONFIG_ANDROID_BINDER_IPC_32BIT=y" out/.config
+          ! grep -q "^CONFIG_SDCARD_FS=y" out/.config
           ! grep -q "^CONFIG_MSM_RMNET=y" out/.config
           make O=out HOSTCC="gcc -fcommon" CC="${CROSS_COMPILE}gcc" -j$(nproc) zImage dtbs
 
