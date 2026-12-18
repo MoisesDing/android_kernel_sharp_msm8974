@@ -246,7 +246,10 @@ def patch_proc_base_c(s):
     v = open(os.path.join(VIRGO, "fs/proc/base.c"), "r", encoding="utf-8", errors="surrogateescape").read()
     s_idx = v.index("static ssize_t timerslack_ns_write(")
     e_idx = v.index("/*\n * /proc/pid/fd needs", s_idx)
-    block = v[s_idx:e_idx]
+    block = v[s_idx:e_idx].replace(
+        'seq_printf(m, "%llu\\n", p->timer_slack_ns);',
+        'seq_printf(m, "%llu\\n", (unsigned long long)p->timer_slack_ns);',
+    )
     if "timerslack_ns_write" not in s:
         anchor = "/*\n * /proc/pid/fd needs"
         assert anchor in s
@@ -260,5 +263,16 @@ def patch_proc_base_c(s):
 
 
 patch_file("fs/proc/base.c", patch_proc_base_c)
+
+
+# 11. security/selinux/hooks.c (guard F_OFD_* absent in PA23 fcntl.h)
+def patch_selinux_hooks_c(s):
+    target = "\tcase F_OFD_GETLK:\n\tcase F_OFD_SETLK:\n\tcase F_OFD_SETLKW:\n"
+    if target in s and "#ifdef F_OFD_GETLK" not in s:
+        s = s.replace(target, "#ifdef F_OFD_GETLK\n" + target + "#endif\n", 1)
+    return s
+
+
+patch_file("security/selinux/hooks.c", patch_selinux_hooks_c)
 
 print("ALL SURGICAL LOS18 KERNEL PATCHES APPLIED!")
