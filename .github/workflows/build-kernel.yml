@@ -86,24 +86,9 @@ jobs:
           rm -rf fs/sdcardfs
           cp -r /tmp/virgo-kernel/fs/sdcardfs fs/sdcardfs
 
-          # 4. Syscalls: memfd_create (385), getrandom (384), seccomp (383)
+          # 4. Syscalls & Proc: memfd_create (385), getrandom (384), seccomp (383), timerslack_ns
           mkdir -p include/uapi/linux
           cp /tmp/virgo-kernel/include/uapi/linux/memfd.h include/uapi/linux/memfd.h
-          python3 -c '
-          v = open("/tmp/virgo-kernel/mm/shmem.c").read()
-          p = open("mm/shmem.c").read()
-          # Extract memfd_create block from virgo mm/shmem.c
-          s_idx = v.index("#define MFD_NAME_PREFIX")
-          e_idx = v.index("\n#endif /* CONFIG_TMPFS */", s_idx)
-          memfd_block = "\n" + v[s_idx:e_idx] + "\n"
-          if "#include <uapi/linux/memfd.h>" not in p:
-              p = p.replace("#include <linux/shmem_fs.h>", "#include <linux/shmem_fs.h>\n#include <uapi/linux/memfd.h>", 1)
-          if "SYSCALL_DEFINE2(memfd_create" not in p:
-              assert "#endif /* CONFIG_TMPFS */" in p
-              p = p.replace("#endif /* CONFIG_TMPFS */", memfd_block + "#endif /* CONFIG_TMPFS */", 1)
-          open("mm/shmem.c", "w").write(p)
-          print("Patched mm/shmem.c with memfd_create OK")
-          '
           cp /tmp/virgo-kernel/drivers/char/random.c drivers/char/random.c
           cp /tmp/virgo-kernel/include/linux/random.h include/linux/random.h
           cp /tmp/virgo-kernel/kernel/seccomp.c kernel/seccomp.c
@@ -115,13 +100,10 @@ jobs:
           cp /tmp/virgo-kernel/arch/arm/kernel/calls.S arch/arm/kernel/calls.S
           cp /tmp/virgo-kernel/arch/arm/include/asm/syscall.h arch/arm/include/asm/syscall.h
           cp /tmp/virgo-kernel/arch/arm/include/asm/unistd.h arch/arm/include/asm/unistd.h
-          cp /tmp/virgo-kernel/include/linux/syscalls.h include/linux/syscalls.h
           if ! grep -q "HAVE_ARCH_SECCOMP_FILTER" arch/arm/Kconfig; then
             sed -i '/select HAVE_SPARSE_IRQ/a \	select HAVE_ARCH_SECCOMP_FILTER' arch/arm/Kconfig
           fi
-
-          # 5. /proc/<pid>/timerslack_ns
-          cp /tmp/virgo-kernel/fs/proc/base.c fs/proc/base.c
+          python3 .github/patches/apply_los18_patches.py /tmp/virgo-kernel
 
           # 6. Prima 3.2.3.172 WLAN (sony cm-11.0) with PA23 2014 wcnss.mdt TLV trim
           git clone --depth 1 --filter=blob:none --sparse -b cm-11.0 \

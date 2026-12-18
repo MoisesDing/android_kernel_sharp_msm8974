@@ -1,0 +1,264 @@
+#!/usr/bin/env python3
+"""Surgically apply Android 11 (LineageOS 18.1) core kernel backports from virgo onto PA23 3.4.113."""
+import os
+import re
+import sys
+
+VIRGO = sys.argv[1]
+
+
+def patch_file(path, fn):
+    with open(path, "r", encoding="utf-8", errors="surrogateescape") as f:
+        old = f.read()
+    new = fn(old)
+    assert new != old, f"No change applied to {path}!"
+    with open(path, "w", encoding="utf-8", errors="surrogateescape") as f:
+        f.write(new)
+    print(f"Patched {path} OK")
+
+
+# 1. include/linux/prctl.h
+def patch_prctl_h(s):
+    if "PR_SET_NO_NEW_PRIVS" in s:
+        return s + "\n"
+    add = """
+#define PR_SET_NO_NEW_PRIVS 38
+#define PR_GET_NO_NEW_PRIVS 39
+
+#define PR_CAP_AMBIENT 47
+# define PR_CAP_AMBIENT_IS_SET 1
+# define PR_CAP_AMBIENT_RAISE 2
+# define PR_CAP_AMBIENT_LOWER 3
+# define PR_CAP_AMBIENT_CLEAR_ALL 4
+"""
+    assert "#endif /* _LINUX_PRCTL_H */" in s
+    return s.replace("#endif /* _LINUX_PRCTL_H */", add + "\n#endif /* _LINUX_PRCTL_H */", 1)
+
+
+patch_file("include/linux/prctl.h", patch_prctl_h)
+
+
+# 2. include/linux/sched.h
+def patch_sched_h(s):
+    assert "\tseccomp_t seccomp;" in s
+    s = s.replace("\tseccomp_t seccomp;", "\tstruct seccomp seccomp;", 1)
+    if "task_no_new_privs" not in s:
+        marker = "/* Per-process atomic flags. */"
+        assert marker in s
+        nnp = """/* Per-process atomic flags. */
+#define PFA_NO_NEW_PRIVS 0\t/* May not gain new privileges. */
+
+static inline bool task_no_new_privs(struct task_struct *p)
+{
+\treturn test_bit(PFA_NO_NEW_PRIVS, &p->atomic_flags);
+}
+
+static inline void task_set_no_new_privs(struct task_struct *p)
+{
+\tset_bit(PFA_NO_NEW_PRIVS, &p->atomic_flags);
+}"""
+        s = s.replace(marker, nnp, 1)
+    return s
+
+
+patch_file("include/linux/sched.h", patch_sched_h)
+
+
+# 3. include/linux/ptrace.h
+def patch_ptrace_h(s):
+    if "PTRACE_EVENT_SECCOMP" not in s:
+        m = re.search(r"(#define\s+PTRACE_EVENT_EXIT\s+6[^\n]*\n)", s)
+        assert m, "PTRACE_EVENT_EXIT not found"
+        s = s.replace(m.group(1), m.group(1) + "#define PTRACE_EVENT_SECCOMP\t7\n", 1)
+    if "PTRACE_O_TRACESECCOMP" not in s:
+        m = re.search(r"(#define\s+PTRACE_O_TRACEEXIT[^\n]*\n)", s)
+        assert m, "PTRACE_O_TRACEEXIT not found"
+        s = s.replace(m.group(1), m.group(1) + "#define PTRACE_O_TRACESECCOMP\t(1 << PTRACE_EVENT_SECCOMP)\n", 1)
+    if "PT_TRACE_SECCOMP" not in s:
+        m = re.search(r"(#define\s+PT_TRACE_EXIT[^\n]*\n)", s)
+        assert m, "PT_TRACE_EXIT not found"
+        s = s.replace(m.group(1), m.group(1) + "#define PT_TRACE_SECCOMP\tPT_EVENT_FLAG(PTRACE_EVENT_SECCOMP)\n", 1)
+    return s
+
+
+patch_file("include/linux/ptrace.h", patch_ptrace_h)
+
+
+# 4. include/linux/security.h
+def patch_security_h(s):
+    if "LSM_UNSAFE_NO_NEW_PRIVS" not in s:
+        m = re.search(r"(#define\s+LSM_UNSAFE_PTRACE_CAP[^\n]*\n)", s)
+        assert m, "LSM_UNSAFE_PTRACE_CAP not found"
+        s = s.replace(m.group(1), m.group(1) + "#define LSM_UNSAFE_NO_NEW_PRIVS\t8\n", 1)
+    return s
+
+
+patch_file("include/linux/security.h", patch_security_h)
+
+
+# 5. include/linux/audit.h & kernel/auditsc.c
+def patch_audit_h(s):
+    assert "extern void __audit_seccomp(unsigned long syscall);" in s
+    s = s.replace(
+        "extern void __audit_seccomp(unsigned long syscall);",
+        "extern void __audit_seccomp(unsigned long syscall, long signr, int code);",
+        1,
+    )
+    assert "static inline void audit_seccomp(unsigned long syscall)" in s
+    s = s.replace(
+        "static inline void audit_seccomp(unsigned long syscall)\n{\n\tif (unlikely(!audit_dummy_context()))\n\t\t__audit_seccomp(syscall);",
+        "static inline void audit_seccomp(unsigned long syscall, long signr, int code)\n{\n\tif (unlikely(!audit_dummy_context()))\n\t\t__audit_seccomp(syscall, signr, code);",
+        1,
+    )
+    assert "#define audit_seccomp(i) do { ; } while (0)" in s
+    s = s.replace(
+        "#define audit_seccomp(i) do { ; } while (0)",
+        "#define audit_seccomp(i,s,c) do { ; } while (0)",
+        1,
+    )
+    return s
+
+
+patch_file("include/linux/audit.h", patch_audit_h)
+
+
+def patch_auditsc_c(s):
+    assert "void __audit_seccomp(unsigned long syscall)" in s
+    s = s.replace(
+        "void __audit_seccomp(unsigned long syscall)",
+        "void __audit_seccomp(unsigned long syscall, long signr, int code)",
+        1,
+    )
+    s = s.replace(
+        'audit_log_abend(ab, "seccomp", SIGKILL);',
+        'audit_log_abend(ab, "seccomp", signr);',
+        1,
+    )
+    return s
+
+
+patch_file("kernel/auditsc.c", patch_auditsc_c)
+
+
+# 6. kernel/fork.c
+def patch_fork_c(s):
+    if "#include <linux/seccomp.h>" not in s:
+        assert "#include <linux/hugetlb.h>" in s
+        s = s.replace("#include <linux/hugetlb.h>", "#include <linux/hugetlb.h>\n#include <linux/seccomp.h>", 1)
+    if "put_seccomp_filter(tsk);" not in s:
+        assert "\tfree_task_struct(tsk);" in s
+        s = s.replace("\tfree_task_struct(tsk);", "\tput_seccomp_filter(tsk);\n\tfree_task_struct(tsk);", 1)
+    if "tsk->seccomp.filter = NULL;" not in s:
+        assert "\ttsk->stack = ti;" in s
+        s = s.replace(
+            "\ttsk->stack = ti;",
+            "\ttsk->stack = ti;\n#ifdef CONFIG_SECCOMP\n\ttsk->seccomp.filter = NULL;\n#endif",
+            1,
+        )
+    if "static void copy_seccomp(" not in s:
+        copy_fn = """static void copy_seccomp(struct task_struct *p)
+{
+#ifdef CONFIG_SECCOMP
+\tassert_spin_locked(&current->sighand->siglock);
+\tget_seccomp_filter(current);
+\tp->seccomp = current->seccomp;
+\tif (task_no_new_privs(current))
+\t\ttask_set_no_new_privs(p);
+\tif (p->seccomp.mode != SECCOMP_MODE_DISABLED)
+\t\tset_tsk_thread_flag(p, TIF_SECCOMP);
+#endif
+}
+
+"""
+        assert "SYSCALL_DEFINE1(set_tid_address" in s
+        s = s.replace("SYSCALL_DEFINE1(set_tid_address", copy_fn + "SYSCALL_DEFINE1(set_tid_address", 1)
+    if "copy_seccomp(p);" not in s:
+        anchor = "\tspin_lock(&current->sighand->siglock);\n"
+        assert anchor in s
+        s = s.replace(anchor, anchor + "\tcopy_seccomp(p);\n", 1)
+    return s
+
+
+patch_file("kernel/fork.c", patch_fork_c)
+
+
+# 7. kernel/sys.c
+def patch_sys_c(s):
+    assert "error = prctl_set_seccomp(arg2);" in s
+    s = s.replace("error = prctl_set_seccomp(arg2);", "error = prctl_set_seccomp(arg2, (char __user *)arg3);", 1)
+    if "PR_SET_NO_NEW_PRIVS" not in s:
+        idx = s.index("case PR_SET_SECCOMP:")
+        def_idx = s.index("\t\tdefault:", idx)
+        nnp_cases = """\t\tcase PR_SET_NO_NEW_PRIVS:
+\t\t\tif (arg2 != 1 || arg3 || arg4 || arg5)
+\t\t\t\treturn -EINVAL;
+\t\t\ttask_set_no_new_privs(current);
+\t\t\tbreak;
+\t\tcase PR_GET_NO_NEW_PRIVS:
+\t\t\tif (arg2 || arg3 || arg4 || arg5)
+\t\t\t\treturn -EINVAL;
+\t\t\treturn task_no_new_privs(current) ? 1 : 0;
+"""
+        s = s[:def_idx] + nnp_cases + s[def_idx:]
+    return s
+
+
+patch_file("kernel/sys.c", patch_sys_c)
+
+
+# 8. include/linux/syscalls.h
+def patch_syscalls_h(s):
+    add = ""
+    if "sys_seccomp(" not in s:
+        add += "asmlinkage long sys_seccomp(unsigned int op, unsigned int flags, const char __user *uargs);\n"
+    if "sys_getrandom(" not in s:
+        add += "asmlinkage long sys_getrandom(char __user *buf, size_t count, unsigned int flags);\n"
+    if "sys_memfd_create(" not in s:
+        add += "asmlinkage long sys_memfd_create(const char __user *uname_ptr, unsigned int flags);\n"
+    assert add, "syscalls already present"
+    assert "#endif" in s
+    ridx = s.rindex("#endif")
+    return s[:ridx] + add + "\n" + s[ridx:]
+
+
+patch_file("include/linux/syscalls.h", patch_syscalls_h)
+
+
+# 9. mm/shmem.c (memfd_create)
+def patch_shmem_c(s):
+    v = open(os.path.join(VIRGO, "mm/shmem.c"), "r", encoding="utf-8", errors="surrogateescape").read()
+    s_idx = v.index("#define MFD_NAME_PREFIX")
+    e_idx = v.index("\n#endif /* CONFIG_TMPFS */", s_idx)
+    memfd_block = "\n" + v[s_idx:e_idx] + "\n"
+    if "#include <uapi/linux/memfd.h>" not in s:
+        s = s.replace("#include <linux/shmem_fs.h>", "#include <linux/shmem_fs.h>\n#include <uapi/linux/memfd.h>", 1)
+    if "SYSCALL_DEFINE2(memfd_create" not in s:
+        assert "#endif /* CONFIG_TMPFS */" in s
+        s = s.replace("#endif /* CONFIG_TMPFS */", memfd_block + "#endif /* CONFIG_TMPFS */", 1)
+    return s
+
+
+patch_file("mm/shmem.c", patch_shmem_c)
+
+
+# 10. fs/proc/base.c (timerslack_ns)
+def patch_proc_base_c(s):
+    v = open(os.path.join(VIRGO, "fs/proc/base.c"), "r", encoding="utf-8", errors="surrogateescape").read()
+    s_idx = v.index("static ssize_t timerslack_ns_write(")
+    e_idx = v.index("/*\n * /proc/pid/fd needs", s_idx)
+    block = v[s_idx:e_idx]
+    if "timerslack_ns_write" not in s:
+        anchor = "/*\n * /proc/pid/fd needs"
+        assert anchor in s
+        s = s.replace(anchor, block + anchor, 1)
+    if '"timerslack_ns"' not in s:
+        reg_line = '\tREG("timerslack_ns", S_IRUGO|S_IWUGO, proc_pid_set_timerslack_ns_operations),\n'
+        anchor2 = '\tREG("oom_score_adj",'
+        assert anchor2 in s
+        s = s.replace(anchor2, reg_line + anchor2)
+    return s
+
+
+patch_file("fs/proc/base.c", patch_proc_base_c)
+
+print("ALL SURGICAL LOS18 KERNEL PATCHES APPLIED!")
