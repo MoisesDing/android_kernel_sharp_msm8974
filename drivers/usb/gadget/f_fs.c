@@ -1302,7 +1302,9 @@ static struct file_system_type ffs_fs_type = {
 	.mount		= ffs_fs_mount,
 	.kill_sb	= ffs_fs_kill_sb,
 };
+#ifdef MODULE_ALIAS_FS
 MODULE_ALIAS_FS("functionfs");
+#endif
 
 
 /* Driver's main init/cleanup functions *************************************/
@@ -2232,7 +2234,7 @@ static int __ffs_func_bind_do_descs(enum ffs_entity_type type, u8 *valuep,
 		func->function.hs_descriptors[(long)valuep] = desc;
 		ep_desc_id = 1;
 	} else {
-		func->function.fs_descriptors[(long)valuep]    = desc;
+		func->function.descriptors[(long)valuep]    = desc;
 		ep_desc_id = 0;
 	}
 
@@ -2397,7 +2399,7 @@ static int ffs_func_bind(struct usb_configuration *c,
 	 * numbers without worrying that it may be described later on.
 	 */
 	if (likely(full)) {
-		func->function.fs_descriptors = data->fs_descs;
+		func->function.descriptors = data->fs_descs;
 		fs_len = ffs_do_descs(ffs->fs_descs_count,
 				   data->raw_descs,
 				   sizeof(data->raw_descs),
