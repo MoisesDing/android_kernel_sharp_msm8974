@@ -1,0 +1,185 @@
+name: Build OrangeFox R11.1 Recovery (Sharp 303SH PA23)
+
+on:
+  push:
+    branches:
+      - pa23-los14
+    paths:
+      - '.github/orangefox/**'
+      - '.github/workflows/build-orangefox.yml'
+  workflow_dispatch:
+
+jobs:
+  build-orangefox:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Free disk space on runner
+        run: |
+          df -h
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift || true
+          sudo apt-get clean
+          df -h
+
+      - name: Checkout PA23 kernel & OrangeFox tree
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          path: kernel_pa23
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential ccache cpio curl device-tree-compiler \
+            flex g++-multilib gcc-multilib git gnupg gperf kmod \
+            lib32ncurses5-dev lib32z1-dev libc6-dev-i386 libgl1-mesa-dev \
+            libncurses5 libncurses5-dev libssl-dev libxml2-utils \
+            lz4 lzop python2 python3 rsync unzip xsltproc zip zlib1g-dev
+          sudo curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o /usr/local/bin/repo
+          sudo chmod a+x /usr/local/bin/repo
+          git config --global user.name "MoisesDing"
+          git config --global user.email "moisesding@users.noreply.github.com"
+          git config --global color.ui false
+
+      - name: Build PA23 kernel zImage & DTBs
+        run: |
+          git clone --depth 1 \
+            https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_arm_arm-linux-androideabi-4.9.git \
+            /tmp/gcc49
+          cd kernel_pa23
+          # Import security/selinux & shmds so pa23_defconfig builds identically
+          git clone --depth 1 --filter=blob:none --sparse -b cm-14.1 \
+            https://github.com/LineageOS/android_kernel_xiaomi_cancro.git /tmp/cancro-kernel
+          git -C /tmp/cancro-kernel sparse-checkout set security/selinux
+          rm -rf security/selinux && cp -r /tmp/cancro-kernel/security/selinux security/selinux
+          sed -i 's/__NFDBITS/BITS_PER_LONG/g' security/selinux/hooks.c
+          sed -i '/SOCK_DESTROY_BACKPORT/d' security/selinux/nlmsgtab.c
+
+          git clone --depth 1 --filter=blob:none --sparse -b official \
+            https://github.com/jerryzheng310/kernel_sharp_303sh.git /tmp/sharp303sh-kernel
+          git -C /tmp/sharp303sh-kernel sparse-checkout set drivers/sharp/shmds include/sharp
+          rm -rf drivers/sharp/shmds && cp -r /tmp/sharp303sh-kernel/drivers/sharp/shmds drivers/sharp/shmds
+          cp /tmp/sharp303sh-kernel/include/sharp/{shmds_driver.h,shmds_driver_mpu.h,mpu9150.h} include/sharp/
+          sed -i 's|#include <linux/earlysuspend.h>|#ifdef CONFIG_HAS_EARLYSUSPEND\n#include <linux/earlysuspend.h>\n#endif|' drivers/sharp/shmds/mpu9150/inv_gyro.c drivers/sharp/shmds/mpu9150/inv_gyro.h
+          sed -i 's|struct early_suspend early_suspend;|#ifdef CONFIG_HAS_EARLYSUSPEND\n\tstruct early_suspend early_suspend;\n#endif|' drivers/sharp/shmds/mpu9150/inv_gyro.h
+          sed -i '/#include <mach\/cpuidle.h>/d' drivers/sharp/shmds/mpu9150/inv_gyro.c
+          sed -i 's|{ \.compatible = "InvenSense,MPU9150",},|{ .compatible = "InvenSense,MPU9150",}, { .compatible = "InvenSense,mpu9150",},|' drivers/sharp/shmds/mpu9150/inv_gyro.c
+          sed -i 's|msdrv_vreg_8941_l18 = regulator_get(st->inv_dev, "8941_l18");|msdrv_vreg_8941_l18 = regulator_get(st->inv_dev, "8941_l18");\n\tif (IS_ERR_OR_NULL(msdrv_vreg_8941_l18)) return;|' drivers/sharp/shmds/mpu9150/inv_gyro.c
+          sed -i 's/^inline s64 get_time_ns/s64 get_time_ns/' drivers/sharp/shmds/mpu9150/inv_gyro.h drivers/sharp/shmds/mpu9150/inv_gyro.c
+          sed -i 's|^#source "drivers/sharp/shmds/Kconfig"|source "drivers/sharp/shmds/Kconfig"|' drivers/sharp/Kconfig
+          grep -q '^source "drivers/sharp/shmds/Kconfig"' drivers/sharp/Kconfig || sed -i '/^endmenu/i source "drivers/sharp/shmds/Kconfig"\n' drivers/sharp/Kconfig
+          grep -q 'sharp/shmds/' drivers/Makefile || printf '\nobj-$(CONFIG_SHMDS)\t+= sharp/shmds/\n' >> drivers/Makefile
+          grep -q 'defined(@val)' kernel/timeconst.pl 2>/dev/null && sed -i 's/defined(@val)/@val/g' kernel/timeconst.pl || true
+
+          # Disable Prima WLAN module for recovery kernel (saves space & skips extra clone)
+          sed -i 's/^CONFIG_PRONTO_WLAN=.*/# CONFIG_PRONTO_WLAN is not set/' arch/arm/configs/pa23_defconfig
+
+          mkdir -p /tmp/pa23_kout
+          export ARCH=arm SUBARCH=arm CROSS_COMPILE=/tmp/gcc49/bin/arm-linux-androideabi-
+          export KBUILD_BUILD_USER=pa23 KBUILD_BUILD_HOST=orangefox
+          make O=/tmp/pa23_kout HOSTCC="gcc -fcommon" CC="${CROSS_COMPILE}gcc" pa23_defconfig
+          make O=/tmp/pa23_kout HOSTCC="gcc -fcommon" CC="${CROSS_COMPILE}gcc" -j$(nproc) zImage dtbs
+          mkdir -p /tmp/pa23_prebuilt
+          cp /tmp/pa23_kout/arch/arm/boot/zImage /tmp/pa23_prebuilt/zImage
+          find /tmp/pa23_kout/arch/arm/boot -name '*.dtb' -exec cp -v {} /tmp/pa23_prebuilt/ \;
+          rm -rf /tmp/pa23_kout /tmp/gcc49 /tmp/cancro-kernel /tmp/sharp303sh-kernel
+          ls -lh /tmp/pa23_prebuilt/
+
+      - name: Sync OrangeFox fox_9.0 minimal recovery tree
+        run: |
+          mkdir -p /tmp/fox_9.0
+          cd /tmp/fox_9.0
+          python3 /usr/local/bin/repo init --depth=1 \
+            -u https://github.com/minimal-manifest-twrp/platform_manifest_twrp_omni.git \
+            -b twrp-9.0
+          python3 /usr/local/bin/repo sync -c --force-sync --no-clone-bundle --no-tags -j$(nproc)
+
+          # Apply official OrangeFox fox_9.0 build system patch
+          git clone --depth 1 https://gitlab.com/OrangeFox/sync.git /tmp/fox_sync
+          (cd /tmp/fox_9.0/build && patch -p1 < /tmp/fox_sync/legacy/patches/patch-manifest-fox_9.0.diff)
+
+          # Clone OrangeFox recovery, theme, vendor (legacy R11.1), busybox, and qcom common
+          rm -rf /tmp/fox_9.0/bootable/recovery
+          git clone --depth 1 --recurse-submodules https://gitlab.com/OrangeFox/bootable/Recovery.git -b fox_9.0 /tmp/fox_9.0/bootable/recovery
+          if [ ! -f /tmp/fox_9.0/bootable/recovery/gui/theme/portrait_hdpi/ui.xml ]; then
+            rm -rf /tmp/fox_9.0/bootable/recovery/gui/theme
+            git clone --depth 1 https://gitlab.com/OrangeFox/misc/theme.git /tmp/fox_9.0/bootable/recovery/gui/theme
+          fi
+          rm -rf /tmp/fox_9.0/vendor/recovery
+          git clone --depth 1 https://gitlab.com/OrangeFox/vendor/recovery.git -b legacy /tmp/fox_9.0/vendor/recovery
+          rm -rf /tmp/fox_9.0/external/busybox
+          git clone --depth 1 https://gitlab.com/OrangeFox/external/busybox.git -b android-9.0 /tmp/fox_9.0/external/busybox
+          [ -d /tmp/fox_9.0/device/qcom/common ] || git clone --depth 1 https://github.com/TeamWin/android_device_qcom_common.git -b android-9.0 /tmp/fox_9.0/device/qcom/common
+          [ -d /tmp/fox_9.0/device/qcom/twrp-common ] || git clone --depth 1 https://github.com/TeamWin/android_device_qcom_twrp-common.git -b android-9.0 /tmp/fox_9.0/device/qcom/twrp-common
+          rm -rf /tmp/fox_sync
+          df -h
+
+      - name: Install PA23 device tree and build OrangeFox R11.1
+        run: |
+          mkdir -p /tmp/fox_9.0/device/sharp
+          cp -r kernel_pa23/.github/orangefox/device_sharp_pa23 /tmp/fox_9.0/device/sharp/pa23
+          mkdir -p /tmp/fox_9.0/device/sharp/pa23/prebuilt
+          cp /tmp/pa23_prebuilt/zImage /tmp/fox_9.0/device/sharp/pa23/prebuilt/zImage
+
+          # Android 9 build system expects python -> python2
+          sudo ln -sf /usr/bin/python2 /usr/bin/python
+
+          cd /tmp/fox_9.0
+          export LC_ALL=C
+          export ALLOW_MISSING_DEPENDENCIES=true
+          export TARGET_ARCH=arm
+          export FOX_R11=1
+          export FOX_VERSION="R11.1_pa23"
+          export FOX_BUILD_TYPE="Unofficial"
+          export OF_MAINTAINER="MoisesDing"
+          export FOX_ADVANCED_SECURITY=1
+          export FOX_USE_TWRP_RECOVERY_IMAGE_BUILDER=1
+          export FOX_USE_LZMA_COMPRESSION=0
+          export FOX_REPLACE_BUSYBOX_PS=0
+          export FOX_RECOVERY_INSTALL_PARTITION="/dev/block/platform/msm_sdcc.1/by-name/recovery"
+          export FOX_RECOVERY_SYSTEM_PARTITION="/dev/block/platform/msm_sdcc.1/by-name/system"
+          export FOX_RECOVERY_BOOT_PARTITION="/dev/block/platform/msm_sdcc.1/by-name/boot"
+          export OF_DISABLE_MIUI_SPECIFIC_FEATURES=1
+          export OF_TWRP_COMPATIBILITY_MODE=1
+          export OF_USE_MAGISKBOOT=1
+          export OF_USE_MAGISKBOOT_FOR_ALL_PATCHES=1
+          export OF_DONT_PATCH_ENCRYPTED_DEVICE=1
+          export OF_NO_TREBLE_COMPATIBILITY_CHECK=1
+          export OF_SCREEN_H=1920
+          export OF_STATUS_H=60
+          export OF_STATUS_INDENT_LEFT=0
+          export OF_STATUS_INDENT_RIGHT=0
+          export OF_HIDE_NOTCH=0
+          export OF_FLASHLIGHT_ENABLE=1
+          export OF_FL_PATH1="/sys/class/leds/torch-light"
+          export OF_USE_GREEN_LED=0
+
+          source build/envsetup.sh
+          lunch omni_pa23-eng
+          mka -j$(nproc) adbd recoveryimage
+          ls -lh out/target/product/pa23/
+
+      - name: Repack OrangeFox recovery.img & zip with PA23 QCDT v1 dt.img
+        run: |
+          mkdir -p artifact
+          OUT_DIR="/tmp/fox_9.0/out/target/product/pa23"
+          FOX_ZIP=$(find "$OUT_DIR" -maxdepth 1 -name 'OrangeFox-*.zip' | head -n 1 || true)
+          echo "Found OrangeFox zip: ${FOX_ZIP:-none}"
+          python3 kernel_pa23/.github/orangefox/repack_qcdt_recovery.py \
+            /tmp/pa23_prebuilt/zImage \
+            /tmp/pa23_prebuilt/sharp-pa23-msm8974-v2.0-1.dtb \
+            /tmp/pa23_prebuilt/sharp-pa23-msm8974-v2.2.dtb \
+            "$OUT_DIR/recovery.img" \
+            artifact/OrangeFox-R11.1-Unofficial-pa23.img \
+            "${FOX_ZIP:-none}" \
+            artifact/OrangeFox-R11.1-Unofficial-pa23.zip
+          (cd artifact && sha256sum * > SHA256SUMS.txt)
+          cat artifact/SHA256SUMS.txt
+          ls -lh artifact/
+
+      - name: Upload OrangeFox artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: pa23-orangefox-${{ github.sha }}
+          path: artifact/
+          retention-days: 30
