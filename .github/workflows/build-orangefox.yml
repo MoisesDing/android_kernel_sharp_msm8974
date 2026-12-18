@@ -98,13 +98,11 @@ jobs:
           git clone --depth 1 https://gitlab.com/OrangeFox/sync.git /tmp/fox_sync
           (cd /tmp/fox_9.0/build && patch -p1 < /tmp/fox_sync/legacy/patches/patch-manifest-fox_9.0.diff)
 
-          # Clone OrangeFox recovery, theme, vendor (legacy R11.1), busybox, and qcom common
+          # Clone OrangeFox recovery, theme (via HTTPS — .gitmodules uses SSH), vendor (legacy R11.1), busybox, and qcom common
           rm -rf /tmp/fox_9.0/bootable/recovery
-          git clone --depth 1 --recurse-submodules https://gitlab.com/OrangeFox/bootable/Recovery.git -b fox_9.0 /tmp/fox_9.0/bootable/recovery
-          if [ ! -f /tmp/fox_9.0/bootable/recovery/gui/theme/portrait_hdpi/ui.xml ]; then
-            rm -rf /tmp/fox_9.0/bootable/recovery/gui/theme
-            git clone --depth 1 https://gitlab.com/OrangeFox/misc/theme.git /tmp/fox_9.0/bootable/recovery/gui/theme
-          fi
+          git clone --depth 1 https://gitlab.com/OrangeFox/bootable/Recovery.git -b fox_9.0 /tmp/fox_9.0/bootable/recovery
+          rm -rf /tmp/fox_9.0/bootable/recovery/gui/theme
+          git clone --depth 1 https://gitlab.com/OrangeFox/misc/theme.git /tmp/fox_9.0/bootable/recovery/gui/theme
           rm -rf /tmp/fox_9.0/vendor/recovery
           git clone --depth 1 https://gitlab.com/OrangeFox/vendor/recovery.git -b legacy /tmp/fox_9.0/vendor/recovery
           rm -rf /tmp/fox_9.0/external/busybox
