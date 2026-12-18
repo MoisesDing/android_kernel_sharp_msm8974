@@ -6,6 +6,9 @@ on:
       - pa23-los14
       - mkm
       - caf
+    paths-ignore:
+      - '.github/orangefox/**'
+      - '.github/workflows/build-orangefox.yml'
   workflow_dispatch:
 
 jobs:

@@ -1,0 +1,11 @@
+# Sharp AQUOS PHONE Xx mini 303SH (PA23) recovery init
+
+on early-init
+    symlink /dev/block/platform/msm_sdcc.1 /dev/block/bootdevice
+
+on init
+    write /sys/class/leds/lcd-backlight/brightness 180
+
+on fs
+    wait /dev/block/platform/msm_sdcc.1
+    symlink /dev/block/platform/msm_sdcc.1 /dev/block/bootdevice
