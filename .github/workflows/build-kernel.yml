@@ -44,7 +44,7 @@ jobs:
         run: |
           git clone --depth 1 --filter=blob:none --sparse -b lineage-18.1 \
             https://github.com/Mi3-4-Dev/android_kernel_xiaomi_virgo.git /tmp/virgo-kernel
-          git -C /tmp/virgo-kernel sparse-checkout set \
+          git -C /tmp/virgo-kernel sparse-checkout set --no-cone \
             security/selinux \
             drivers/staging/android \
             fs/sdcardfs \
