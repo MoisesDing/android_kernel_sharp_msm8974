@@ -52,6 +52,7 @@ jobs:
             include/uapi/linux/memfd.h \
             mm/shmem.c \
             drivers/char/random.c \
+            lib/random32.c \
             include/linux/random.h \
             kernel/seccomp.c \
             include/linux/seccomp.h \
@@ -88,6 +89,7 @@ jobs:
           mkdir -p include/uapi/linux
           cp /tmp/virgo-kernel/include/uapi/linux/memfd.h include/uapi/linux/memfd.h
           cp /tmp/virgo-kernel/drivers/char/random.c drivers/char/random.c
+          cp /tmp/virgo-kernel/lib/random32.c lib/random32.c
           cp /tmp/virgo-kernel/include/linux/random.h include/linux/random.h
           cp /tmp/virgo-kernel/kernel/seccomp.c kernel/seccomp.c
           cp /tmp/virgo-kernel/include/linux/seccomp.h include/linux/seccomp.h

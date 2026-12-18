@@ -58,6 +58,14 @@ static inline void task_set_no_new_privs(struct task_struct *p)
 \tset_bit(PFA_NO_NEW_PRIVS, &p->atomic_flags);
 }"""
         s = s.replace(marker, nnp, 1)
+    if "mmget_still_valid(" not in s:
+        mmput_anchor = "extern int mmput(struct mm_struct *);"
+        assert mmput_anchor in s
+        s = s.replace(
+            mmput_anchor,
+            "static inline bool mmget_still_valid(struct mm_struct *mm)\n{\n\treturn likely(!mm->core_state);\n}\n\n" + mmput_anchor,
+            1,
+        )
     return s
 
 
