@@ -26,7 +26,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             bc bison flex build-essential libssl-dev \
-            device-tree-compiler cpio kmod python3 libncurses5-dev
+            device-tree-compiler cpio kmod python3 libncurses5-dev xz-utils
           sudo apt-get install -y --no-install-recommends python2 || true
 
       - name: Fetch ARM32 GCC 4.9 toolchain (LineageOS)
@@ -208,6 +208,7 @@ jobs:
           find out/arch/arm/boot -name '*.dtb' -exec cp -v {} out/dtb_collect/ \;
           /tmp/dtbToolCM -s 2048 -o out/dt.img -p out/scripts/dtc/ out/dtb_collect/
           ls -lh out/arch/arm/boot/zImage out/dt.img out/dtb_collect/
+          test $(stat -c%s out/arch/arm/boot/zImage) -lt 8388608
 
       - name: Prepare artifacts
         run: |
