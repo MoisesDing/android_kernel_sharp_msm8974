@@ -63,6 +63,8 @@ jobs:
             arch/arm/kernel/calls.S \
             arch/arm/include/asm/syscall.h \
             arch/arm/include/asm/unistd.h \
+            arch/arm/include/asm/uaccess.h \
+            arch/arm/lib/getuser.S \
             include/linux/syscalls.h
 
           # 1. SELinux (lineage-18.1)
@@ -100,6 +102,8 @@ jobs:
           cp /tmp/virgo-kernel/arch/arm/kernel/calls.S arch/arm/kernel/calls.S
           cp /tmp/virgo-kernel/arch/arm/include/asm/syscall.h arch/arm/include/asm/syscall.h
           cp /tmp/virgo-kernel/arch/arm/include/asm/unistd.h arch/arm/include/asm/unistd.h
+          cp /tmp/virgo-kernel/arch/arm/include/asm/uaccess.h arch/arm/include/asm/uaccess.h
+          cp /tmp/virgo-kernel/arch/arm/lib/getuser.S arch/arm/lib/getuser.S
           if ! grep -q "HAVE_ARCH_SECCOMP_FILTER" arch/arm/Kconfig; then
             sed -i '/select HAVE_SPARSE_IRQ/a \	select HAVE_ARCH_SECCOMP_FILTER' arch/arm/Kconfig
           fi

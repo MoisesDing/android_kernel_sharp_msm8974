@@ -237,12 +237,15 @@ def patch_shmem_c(s):
     v = open(os.path.join(VIRGO, "mm/shmem.c"), "r", encoding="utf-8", errors="surrogateescape").read()
     s_idx = v.index("#define MFD_NAME_PREFIX")
     e_idx = v.index("\n#endif /* CONFIG_TMPFS */", s_idx)
-    memfd_block = "\n" + v[s_idx:e_idx] + "\n"
+    memfd_block = "\n#ifdef CONFIG_TMPFS\n" + v[s_idx:e_idx] + "\n#endif /* CONFIG_TMPFS */\n"
     if "#include <uapi/linux/memfd.h>" not in s:
-        s = s.replace("#include <linux/shmem_fs.h>", "#include <linux/shmem_fs.h>\n#include <uapi/linux/memfd.h>", 1)
+        s = s.replace(
+            "#include <linux/shmem_fs.h>",
+            "#include <linux/shmem_fs.h>\n#include <linux/syscalls.h>\n#include <uapi/linux/memfd.h>",
+            1,
+        )
     if "SYSCALL_DEFINE2(memfd_create" not in s:
-        assert "#endif /* CONFIG_TMPFS */" in s
-        s = s.replace("#endif /* CONFIG_TMPFS */", memfd_block + "#endif /* CONFIG_TMPFS */", 1)
+        s = s + memfd_block
     return s
 
 
