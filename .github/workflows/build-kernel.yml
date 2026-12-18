@@ -3,6 +3,7 @@ name: Build Sharp 303SH (PA23) Kernel
 on:
   push:
     branches:
+      - pa23-los18
       - pa23-los14
       - mkm
       - caf
@@ -39,16 +40,90 @@ jobs:
           curl -fsSL https://raw.githubusercontent.com/LineageOS/android_device_qcom_common/cm-14.1/dtbtool/dtbtool.c -o /tmp/dtbtool.c
           gcc -O2 -o /tmp/dtbToolCM /tmp/dtbtool.c
 
-      - name: Import SELinux XPERMS v30 (cancro cm-14.1) & Prima 3.2.3 WLAN (sony cm-11.0)
+      - name: Import Android 11 core subsystems (virgo lineage-18.1) & Prima 3.2.3 WLAN (sony cm-11.0)
         run: |
-          git clone --depth 1 --filter=blob:none --sparse -b cm-14.1 \
-            https://github.com/LineageOS/android_kernel_xiaomi_cancro.git /tmp/cancro-kernel
-          git -C /tmp/cancro-kernel sparse-checkout set security/selinux
+          git clone --depth 1 --filter=blob:none --sparse -b lineage-18.1 \
+            https://github.com/Mi3-4-Dev/android_kernel_xiaomi_virgo.git /tmp/virgo-kernel
+          git -C /tmp/virgo-kernel sparse-checkout set \
+            security/selinux \
+            drivers/staging/android \
+            fs/sdcardfs \
+            fs/proc/base.c \
+            include/uapi/linux/memfd.h \
+            mm/shmem.c \
+            drivers/char/random.c \
+            include/linux/random.h \
+            kernel/seccomp.c \
+            include/linux/seccomp.h \
+            include/linux/filter.h \
+            net/core/filter.c \
+            arch/arm/kernel/ptrace.c \
+            arch/arm/kernel/entry-common.S \
+            arch/arm/kernel/calls.S \
+            arch/arm/include/asm/syscall.h \
+            arch/arm/include/asm/unistd.h \
+            include/linux/syscalls.h
+
+          # 1. SELinux (lineage-18.1)
           rm -rf security/selinux
-          cp -r /tmp/cancro-kernel/security/selinux security/selinux
+          cp -r /tmp/virgo-kernel/security/selinux security/selinux
           sed -i 's/__NFDBITS/BITS_PER_LONG/g' security/selinux/hooks.c
           sed -i '/SOCK_DESTROY_BACKPORT/d' security/selinux/nlmsgtab.c
 
+          # 2. 64-bit Binder + multi-device (binder,hwbinder,vndbinder) + Ashmem
+          cp /tmp/virgo-kernel/drivers/staging/android/binder.c drivers/staging/android/
+          cp /tmp/virgo-kernel/drivers/staging/android/binder.h drivers/staging/android/
+          cp /tmp/virgo-kernel/drivers/staging/android/binder_trace.h drivers/staging/android/
+          cp /tmp/virgo-kernel/drivers/staging/android/ashmem.c drivers/staging/android/
+          cp /tmp/virgo-kernel/drivers/staging/android/Kconfig drivers/staging/android/
+          cp /tmp/virgo-kernel/drivers/staging/android/Makefile drivers/staging/android/
+          cp /tmp/virgo-kernel/drivers/staging/android/memsw_state.c drivers/staging/android/ || true
+          cp /tmp/virgo-kernel/drivers/staging/android/memsw_state.h drivers/staging/android/ || true
+          rm -rf drivers/staging/android/uapi
+          cp -r /tmp/virgo-kernel/drivers/staging/android/uapi drivers/staging/android/uapi
+
+          # 3. SDCardFS (lineage-18.1)
+          rm -rf fs/sdcardfs
+          cp -r /tmp/virgo-kernel/fs/sdcardfs fs/sdcardfs
+
+          # 4. Syscalls: memfd_create (385), getrandom (384), seccomp (383)
+          mkdir -p include/uapi/linux
+          cp /tmp/virgo-kernel/include/uapi/linux/memfd.h include/uapi/linux/memfd.h
+          python3 -c '
+          v = open("/tmp/virgo-kernel/mm/shmem.c").read()
+          p = open("mm/shmem.c").read()
+          # Extract memfd_create block from virgo mm/shmem.c
+          s_idx = v.index("#define MFD_NAME_PREFIX")
+          e_idx = v.index("\n#endif /* CONFIG_TMPFS */", s_idx)
+          memfd_block = "\n" + v[s_idx:e_idx] + "\n"
+          if "#include <uapi/linux/memfd.h>" not in p:
+              p = p.replace("#include <linux/shmem_fs.h>", "#include <linux/shmem_fs.h>\n#include <uapi/linux/memfd.h>", 1)
+          if "SYSCALL_DEFINE2(memfd_create" not in p:
+              assert "#endif /* CONFIG_TMPFS */" in p
+              p = p.replace("#endif /* CONFIG_TMPFS */", memfd_block + "#endif /* CONFIG_TMPFS */", 1)
+          open("mm/shmem.c", "w").write(p)
+          print("Patched mm/shmem.c with memfd_create OK")
+          '
+          cp /tmp/virgo-kernel/drivers/char/random.c drivers/char/random.c
+          cp /tmp/virgo-kernel/include/linux/random.h include/linux/random.h
+          cp /tmp/virgo-kernel/kernel/seccomp.c kernel/seccomp.c
+          cp /tmp/virgo-kernel/include/linux/seccomp.h include/linux/seccomp.h
+          cp /tmp/virgo-kernel/include/linux/filter.h include/linux/filter.h
+          cp /tmp/virgo-kernel/net/core/filter.c net/core/filter.c
+          cp /tmp/virgo-kernel/arch/arm/kernel/ptrace.c arch/arm/kernel/ptrace.c
+          cp /tmp/virgo-kernel/arch/arm/kernel/entry-common.S arch/arm/kernel/entry-common.S
+          cp /tmp/virgo-kernel/arch/arm/kernel/calls.S arch/arm/kernel/calls.S
+          cp /tmp/virgo-kernel/arch/arm/include/asm/syscall.h arch/arm/include/asm/syscall.h
+          cp /tmp/virgo-kernel/arch/arm/include/asm/unistd.h arch/arm/include/asm/unistd.h
+          cp /tmp/virgo-kernel/include/linux/syscalls.h include/linux/syscalls.h
+          if ! grep -q "HAVE_ARCH_SECCOMP_FILTER" arch/arm/Kconfig; then
+            sed -i '/select HAVE_SPARSE_IRQ/a \	select HAVE_ARCH_SECCOMP_FILTER' arch/arm/Kconfig
+          fi
+
+          # 5. /proc/<pid>/timerslack_ns
+          cp /tmp/virgo-kernel/fs/proc/base.c fs/proc/base.c
+
+          # 6. Prima 3.2.3.172 WLAN (sony cm-11.0) with PA23 2014 wcnss.mdt TLV trim
           git clone --depth 1 --filter=blob:none --sparse -b cm-11.0 \
             https://github.com/CyanogenMod/android_kernel_sony_msm8974.git /tmp/sony-kernel
           git -C /tmp/sony-kernel sparse-checkout set drivers/staging/prima
@@ -58,10 +133,7 @@ jobs:
           sed -i 's/^PANIC_ON_BUG := 1/PANIC_ON_BUG := 0/' drivers/staging/prima/Makefile
           # PA23 (303SH) 2014-02-01 wcnss.mdt (MAAAAANAZW0003307, 1.5.1.2) only supports CFG TLV IDs 0..111 (trim MWS_COEX/SAR 117..164 & post-3.1.0.1 112..115/165..169)
           python3 -c 'p="drivers/staging/prima/CORE/WDA/src/wlan_qct_wda.c"; s=open(p).read(); a1="   for (i = 0; i < QWLAN_HAL_CFG_MWS_COEX_MAX_VICTIM; i++)"; b1="   /* QWLAN_HAL_CFG_WCNSS_API_VERSION */"; a2="   /* QWLAN_HAL_CFG_ENABLE_ADAPTIVE_RX_DRAIN  */"; b2="   wdiStartParams->usConfigBufferLen = (tANI_U8 *)tlvStruct - tlvStructStart ;"; assert all(x in s for x in (a1,b1,a2,b2)); s=s.replace(a1,"#if 0\n"+a1,1).replace(b1,"#endif\n   (void)i;\n"+b1,1).replace(a2,"#if 0\n"+a2,1).replace(b2,"#endif\n"+b2,1); open(p,"w").write(s); print("Patched WDA TLVs (max ID <= 111) OK")'
-          # Increase MAX_CFG_INI_ITEMS for stock 303SH WCNSS_qcom_cfg.ini (342 items) & use standard NV path
-          grep -rn "MAX_CFG_INI_ITEMS" drivers/staging/prima/CORE/HDD/ || true
           sed -i 's/#define MAX_CFG_INI_ITEMS.*/#define MAX_CFG_INI_ITEMS   512/' drivers/staging/prima/CORE/HDD/inc/wlan_hdd_cfg.h || true
-          grep -rn "WLAN_HAL_VER_" drivers/staging/prima/CORE/ || true
           if ! grep -q 'drivers/staging/prima/Kconfig' drivers/staging/Kconfig; then
             sed -i '/^endif # STAGING/i source "drivers/staging/prima/Kconfig"\n' drivers/staging/Kconfig
           fi
@@ -138,7 +210,9 @@ jobs:
           fi
 
           make O=out HOSTCC="gcc -fcommon" CC="${CROSS_COMPILE}gcc" pa23_defconfig
-          grep -E "^CONFIG_SHMDS=y$|^CONFIG_MPU_SENSORS_MPU9150=y$|^CONFIG_SHMDS_POLARITY_1=y$" out/.config
+          grep -E "^CONFIG_SHMDS=y$|^CONFIG_MPU_SENSORS_MPU9150=y$|^CONFIG_SHMDS_POLARITY_1=y$|^CONFIG_PROC_DEVICETREE=y$|^CONFIG_SECCOMP=y$|^CONFIG_SDCARD_FS=y$|^CONFIG_ANDROID_BINDER_DEVICES=" out/.config
+          ! grep -q "^CONFIG_ANDROID_BINDER_IPC_32BIT=y" out/.config
+          ! grep -q "^CONFIG_MSM_RMNET=y" out/.config
           make O=out HOSTCC="gcc -fcommon" CC="${CROSS_COMPILE}gcc" -j$(nproc) zImage dtbs
 
       - name: Pack Qualcomm QCDT dt.img
