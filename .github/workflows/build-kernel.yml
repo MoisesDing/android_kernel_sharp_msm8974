@@ -66,7 +66,9 @@ jobs:
             arch/arm/include/asm/unistd.h \
             arch/arm/include/asm/uaccess.h \
             arch/arm/lib/getuser.S \
-            include/linux/syscalls.h
+            include/linux/syscalls.h \
+            drivers/usb/gadget/f_fs.c \
+            include/linux/usb/functionfs.h
 
           # 1. SELinux + Ambient Capabilities (lineage-18.1)
           rm -rf security/selinux
@@ -107,6 +109,9 @@ jobs:
           cp /tmp/virgo-kernel/arch/arm/include/asm/unistd.h arch/arm/include/asm/unistd.h
           cp /tmp/virgo-kernel/arch/arm/include/asm/uaccess.h arch/arm/include/asm/uaccess.h
           cp /tmp/virgo-kernel/arch/arm/lib/getuser.S arch/arm/lib/getuser.S
+          # 5. USB FunctionFS (SuperSpeed descriptors + FUNCTIONFS_ENDPOINT_DESC for Android 11 adbd)
+          cp /tmp/virgo-kernel/drivers/usb/gadget/f_fs.c drivers/usb/gadget/f_fs.c
+          cp /tmp/virgo-kernel/include/linux/usb/functionfs.h include/linux/usb/functionfs.h
           if ! grep -q "HAVE_ARCH_SECCOMP_FILTER" arch/arm/Kconfig; then
             sed -i '/select HAVE_SPARSE_IRQ/a \	select HAVE_ARCH_SECCOMP_FILTER' arch/arm/Kconfig
           fi
