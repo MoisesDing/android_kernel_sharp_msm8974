@@ -46,6 +46,7 @@ jobs:
             https://github.com/Mi3-4-Dev/android_kernel_xiaomi_virgo.git /tmp/virgo-kernel
           git -C /tmp/virgo-kernel sparse-checkout set --no-cone \
             security/selinux \
+            security/commoncap.c \
             drivers/staging/android \
             fs/sdcardfs \
             fs/proc/base.c \
@@ -67,9 +68,10 @@ jobs:
             arch/arm/lib/getuser.S \
             include/linux/syscalls.h
 
-          # 1. SELinux (lineage-18.1)
+          # 1. SELinux + Ambient Capabilities (lineage-18.1)
           rm -rf security/selinux
           cp -r /tmp/virgo-kernel/security/selinux security/selinux
+          cp /tmp/virgo-kernel/security/commoncap.c security/commoncap.c
           sed -i 's/__NFDBITS/BITS_PER_LONG/g' security/selinux/hooks.c
           sed -i '/SOCK_DESTROY_BACKPORT/d' security/selinux/nlmsgtab.c
 

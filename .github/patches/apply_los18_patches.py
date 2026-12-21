@@ -286,4 +286,65 @@ def patch_selinux_hooks_c(s):
 
 patch_file("security/selinux/hooks.c", patch_selinux_hooks_c)
 
+
+# 12. fs/stat.c: allow fstat() on O_PATH file descriptors (required by Android 11 Bionic realpath())
+def patch_stat_c(s):
+    old = "int vfs_fstat(unsigned int fd, struct kstat *stat)\n{\n\tint fput_needed;\n\tstruct file *f = fget_light(fd, &fput_needed);"
+    new = "int vfs_fstat(unsigned int fd, struct kstat *stat)\n{\n\tint fput_needed;\n\tstruct file *f = fget_raw_light(fd, &fput_needed);"
+    assert old in s, "vfs_fstat fget_light anchor not found"
+    return s.replace(old, new, 1)
+
+
+patch_file("fs/stat.c", patch_stat_c)
+
+
+# 13. include/linux/capability.h: add CAP_BLOCK_SUSPEND (36)
+def patch_capability_h(s):
+    if "CAP_BLOCK_SUSPEND" in s:
+        return s + "\n"
+    old = "#define CAP_LAST_CAP         CAP_WAKE_ALARM"
+    new = "#define CAP_BLOCK_SUSPEND    36\n\n#define CAP_LAST_CAP         CAP_BLOCK_SUSPEND"
+    assert old in s, "CAP_LAST_CAP anchor not found"
+    return s.replace(old, new, 1)
+
+
+patch_file("include/linux/capability.h", patch_capability_h)
+
+
+# 14. include/linux/cred.h: add cap_ambient & cap_ambient_invariant_ok() for PR_CAP_AMBIENT
+def patch_cred_h(s):
+    if "cap_ambient;" not in s:
+        anchor = "\tkernel_cap_t\tcap_bset;\t/* capability bounding set */\n"
+        assert anchor in s, "cap_bset anchor not found"
+        s = s.replace(anchor, anchor + "\tkernel_cap_t\tcap_ambient;\t/* Ambient capability set */\n", 1)
+    if "cap_ambient_invariant_ok(" not in s:
+        anchor2 = "/**\n * get_new_cred - Get a reference on a new set of credentials"
+        assert anchor2 in s, "get_new_cred anchor not found"
+        fn = """static inline bool cap_ambient_invariant_ok(const struct cred *cred)
+{
+\treturn cap_issubset(cred->cap_ambient,
+\t\t\t    cap_intersect(cred->cap_permitted,
+\t\t\t\t\t  cred->cap_inheritable));
+}
+
+"""
+        s = s.replace(anchor2, fn + anchor2, 1)
+    return s
+
+
+patch_file("include/linux/cred.h", patch_cred_h)
+
+
+# 15. fs/exec.c: propagate NO_NEW_PRIVS to bprm->unsafe
+def patch_exec_c(s):
+    if "LSM_UNSAFE_NO_NEW_PRIVS" in s:
+        return s + "\n"
+    anchor = "\t\t\tbprm->unsafe |= LSM_UNSAFE_PTRACE;\n\t}\n"
+    assert anchor in s, "LSM_UNSAFE_PTRACE anchor not found"
+    add = "\n\tif (task_no_new_privs(current))\n\t\tbprm->unsafe |= LSM_UNSAFE_NO_NEW_PRIVS;\n"
+    return s.replace(anchor, anchor + add, 1)
+
+
+patch_file("fs/exec.c", patch_exec_c)
+
 print("ALL SURGICAL LOS18 KERNEL PATCHES APPLIED!")
