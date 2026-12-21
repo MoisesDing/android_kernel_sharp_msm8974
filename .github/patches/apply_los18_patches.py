@@ -457,4 +457,25 @@ retry:
 
 patch_file("kernel/events/core.c", patch_perf_core_c)
 
+
+# 17. drivers/usb/gadget/android.c: match virgo f_fs.c acquire/release dev callbacks
+def patch_android_usb_c(s):
+    old_cb = """static int functionfs_check_dev_callback(const char *dev_name)
+{
+\treturn 0;
+}"""
+    new_cb = """static void *functionfs_acquire_dev_callback(const char *dev_name)
+{
+\treturn 0;
+}
+
+static void functionfs_release_dev_callback(struct ffs_data *ffs_data)
+{
+}"""
+    assert old_cb in s, "functionfs_check_dev_callback anchor not found"
+    return s.replace(old_cb, new_cb, 1)
+
+
+patch_file("drivers/usb/gadget/android.c", patch_android_usb_c)
+
 print("ALL SURGICAL LOS18 KERNEL PATCHES APPLIED!")
