@@ -112,6 +112,8 @@ jobs:
           # 5. USB FunctionFS (SuperSpeed descriptors + FUNCTIONFS_ENDPOINT_DESC for Android 11 adbd)
           cp /tmp/virgo-kernel/drivers/usb/gadget/f_fs.c drivers/usb/gadget/f_fs.c
           cp /tmp/virgo-kernel/include/linux/usb/functionfs.h include/linux/usb/functionfs.h
+          sed -i '/MODULE_ALIAS_FS/d' drivers/usb/gadget/f_fs.c
+          sed -i 's/function\.fs_descriptors/function.descriptors/g' drivers/usb/gadget/f_fs.c
           if ! grep -q "HAVE_ARCH_SECCOMP_FILTER" arch/arm/Kconfig; then
             sed -i '/select HAVE_SPARSE_IRQ/a \	select HAVE_ARCH_SECCOMP_FILTER' arch/arm/Kconfig
           fi
