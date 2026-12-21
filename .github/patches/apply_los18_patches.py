@@ -347,4 +347,114 @@ def patch_exec_c(s):
 
 patch_file("fs/exec.c", patch_exec_c)
 
+
+# 16. kernel/events/core.c: fix botched CVE backport in PA23 where __perf_remove_from_context
+# expects struct remove_event* while perf_remove_from_context/perf_retry_remove passed struct perf_event*
+# (causes instant NULL deref in init[1] during Android 11 TestPerfEventSelinux!)
+def patch_perf_core_c(s):
+    old_retry = """#ifdef CONFIG_SMP
+static void perf_retry_remove(struct perf_event *event)
+{
+\tint up_ret;
+\t/*
+\t * CPU was offline. Bring it online so we can
+\t * gracefully exit a perf context.
+\t */
+\tup_ret = cpu_up(event->cpu);
+\tif (!up_ret)
+\t\t/* Try the remove call once again. */
+\t\tcpu_function_call(event->cpu, __perf_remove_from_context,
+\t\t\t\t  event);
+\telse
+\t\tpr_err("Failed to bring up CPU: %d, ret: %d\\n",
+\t\t       event->cpu, up_ret);
+}
+#else
+static void perf_retry_remove(struct perf_event *event)
+{
+}
+#endif"""
+    new_retry = """#ifdef CONFIG_SMP
+static void perf_retry_remove(struct remove_event *rep)
+{
+\tstruct perf_event *event = rep->event;
+\tint up_ret;
+\t/*
+\t * CPU was offline. Bring it online so we can
+\t * gracefully exit a perf context.
+\t */
+\tup_ret = cpu_up(event->cpu);
+\tif (!up_ret)
+\t\t/* Try the remove call once again. */
+\t\tcpu_function_call(event->cpu, __perf_remove_from_context,
+\t\t\t\t  rep);
+\telse
+\t\tpr_err("Failed to bring up CPU: %d, ret: %d\\n",
+\t\t       event->cpu, up_ret);
+}
+#else
+static void perf_retry_remove(struct remove_event *rep)
+{
+}
+#endif"""
+    assert old_retry in s, "perf_retry_remove anchor not found"
+    s = s.replace(old_retry, new_retry, 1)
+
+    old_rm = """static void __ref perf_remove_from_context(struct perf_event *event)
+{
+\tstruct perf_event_context *ctx = event->ctx;
+\tstruct task_struct *task = ctx->task;
+\tint ret;
+
+\tlockdep_assert_held(&ctx->mutex);
+
+\tif (!task) {
+\t\t/*
+\t\t * Per cpu events are removed via an smp call and
+\t\t * the removal is always successful.
+\t\t */
+\t\tret = cpu_function_call(event->cpu, __perf_remove_from_context,
+\t\t\t\t\tevent);
+\t\tif (ret == -ENXIO)
+\t\t\tperf_retry_remove(event);
+\t\treturn;
+\t}
+
+retry:
+\tif (!task_function_call(task, __perf_remove_from_context, event))
+\t\treturn;"""
+    new_rm = """static void __ref perf_remove_from_context(struct perf_event *event)
+{
+\tstruct perf_event_context *ctx = event->ctx;
+\tstruct task_struct *task = ctx->task;
+\tstruct remove_event re = {
+\t\t.event = event,
+\t\t.detach_group = true,
+\t};
+\tint ret;
+
+\tlockdep_assert_held(&ctx->mutex);
+
+\tif (!task) {
+\t\t/*
+\t\t * Per cpu events are removed via an smp call and
+\t\t * the removal is always successful.
+\t\t */
+\t\tret = cpu_function_call(event->cpu, __perf_remove_from_context,
+\t\t\t\t\t&re);
+\t\tif (ret == -ENXIO)
+\t\t\tperf_retry_remove(&re);
+\t\treturn;
+\t}
+
+retry:
+\tif (!task_function_call(task, __perf_remove_from_context, &re))
+\t\treturn;"""
+    assert old_rm in s, "perf_remove_from_context anchor not found"
+    s = s.replace(old_rm, new_rm, 1)
+    return s
+
+
+patch_file("kernel/events/core.c", patch_perf_core_c)
+
 print("ALL SURGICAL LOS18 KERNEL PATCHES APPLIED!")
