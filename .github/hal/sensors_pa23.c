@@ -1,5 +1,5 @@
 /*
- * Clean native Android Sensors HAL (SENSORS_DEVICE_API_VERSION_1_0)
+ * Clean native Android Sensors HAL (SENSORS_DEVICE_API_VERSION_1_3)
  * for Sharp AQUOS PHONE Xx mini 303SH (PA23 / MSM8974):
  *  - Accelerometer, Gyroscope, Magnetometer: InvenSense MPU9150 (shmds sysfs)
  *  - Proximity: Sharp GP2AP030 (/dev/proximity_dev + input "proximity")
@@ -628,7 +628,7 @@ static int pa23_open_sensors(const struct hw_module_t *module, const char *id,
           ctx->mpu_present, ctx->compass_input_fd, ctx->prox_fd, ctx->prox_input_fd, ctx->shdisp_fd);
 
     ctx->device.common.tag     = HARDWARE_DEVICE_TAG;
-    ctx->device.common.version = SENSORS_DEVICE_API_VERSION_1_0;
+    ctx->device.common.version = SENSORS_DEVICE_API_VERSION_1_3;
     ctx->device.common.module  = (struct hw_module_t *)module;
     ctx->device.common.close   = pa23_close;
     ctx->device.activate       = pa23_activate;
