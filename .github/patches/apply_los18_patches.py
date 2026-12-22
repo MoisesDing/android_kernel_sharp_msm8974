@@ -500,4 +500,25 @@ config SECCOMP_FILTER
 
 patch_file("arch/arm/Kconfig", patch_arm_kconfig)
 
+
+# 19. Enable kernel/time/alarmtimer.o and namespace 4 symbols that collide with legacy drivers/rtc/alarm.c
+def patch_time_makefile(s):
+    assert "#alarmtimer.o" in s, "#alarmtimer.o anchor not found in kernel/time/Makefile"
+    return s.replace("#alarmtimer.o", "alarmtimer.o", 1)
+
+
+patch_file("kernel/time/Makefile", patch_time_makefile)
+
+for _p in ("include/linux/alarmtimer.h", "kernel/time/alarmtimer.c", "fs/timerfd.c"):
+    def _rename_alarm(s):
+        for old_sym, new_sym in (
+            ("alarm_init", "posix_alarm_init"),
+            ("alarm_try_to_cancel", "posix_alarm_try_to_cancel"),
+            ("alarm_cancel", "posix_alarm_cancel"),
+            ("set_power_on_alarm", "posix_set_power_on_alarm"),
+        ):
+            s = re.sub(r"\b" + old_sym + r"\b", new_sym, s)
+        return s
+    patch_file(_p, _rename_alarm)
+
 print("ALL SURGICAL LOS18 KERNEL PATCHES APPLIED!")
