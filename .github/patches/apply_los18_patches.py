@@ -196,7 +196,8 @@ def patch_sys_c(s):
     s = s.replace("error = prctl_set_seccomp(arg2);", "error = prctl_set_seccomp(arg2, (char __user *)arg3);", 1)
     if "PR_SET_NO_NEW_PRIVS" not in s:
         idx = s.index("case PR_SET_SECCOMP:")
-        def_idx = s.index("\t\tdefault:", idx)
+        anchor = "\n\t\tdefault:\n\t\t\terror = -EINVAL;"
+        def_idx = s.index(anchor, idx) + 1
         nnp_cases = """\t\tcase PR_SET_NO_NEW_PRIVS:
 \t\t\tif (arg2 != 1 || arg3 || arg4 || arg5)
 \t\t\t\treturn -EINVAL;
