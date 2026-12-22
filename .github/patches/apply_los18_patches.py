@@ -521,4 +521,127 @@ for _p in ("include/linux/alarmtimer.h", "kernel/time/alarmtimer.c", "fs/timerfd
         return s
     patch_file(_p, _rename_alarm)
 
+
+# 20. net/wireless/nl80211.c: include NL80211_ATTR_MAC in nl80211_send_iface (required by Android 11 wificond)
+def patch_nl80211_c(s):
+    if "NLA_PUT(msg, NL80211_ATTR_MAC, ETH_ALEN, dev->dev_addr);" in s:
+        return s + "\n"
+    anchor = "\tNLA_PUT_U32(msg, NL80211_ATTR_IFTYPE, dev->ieee80211_ptr->iftype);\n"
+    assert anchor in s, "NL80211_ATTR_IFTYPE anchor not found in net/wireless/nl80211.c"
+    return s.replace(
+        anchor,
+        anchor + "\tNLA_PUT(msg, NL80211_ATTR_MAC, ETH_ALEN, dev->dev_addr);\n",
+        1,
+    )
+
+
+patch_file("net/wireless/nl80211.c", patch_nl80211_c)
+
+
+# 21. FRA_UID_RANGE (enum 20) support for Android 11 netd IPv4/IPv6 routing rules
+def patch_linux_fib_rules_h(s):
+    if "FRA_UID_RANGE" in s:
+        return s + "\n"
+    anchor1 = "enum {\n\tFRA_UNSPEC,"
+    assert anchor1 in s, "FRA_UNSPEC anchor not found"
+    s = s.replace(
+        anchor1,
+        "struct fib_rule_uid_range {\n\t__u32\t\tstart;\n\t__u32\t\tend;\n};\n\n" + anchor1,
+        1,
+    )
+    anchor2 = "\tFRA_UID_END,\n\t__FRA_MAX\n"
+    assert anchor2 in s, "FRA_UID_END anchor not found"
+    s = s.replace(anchor2, "\tFRA_UID_END,\n\tFRA_UID_RANGE,\n\t__FRA_MAX\n", 1)
+    return s
+
+
+patch_file("include/linux/fib_rules.h", patch_linux_fib_rules_h)
+
+
+def patch_net_fib_rules_h(s):
+    if "FRA_UID_RANGE" in s:
+        return s + "\n"
+    anchor = "\t[FRA_UID_END]\t= { .type = NLA_U32 }\n"
+    assert anchor in s, "FRA_UID_END policy anchor not found"
+    return s.replace(
+        anchor,
+        "\t[FRA_UID_END]\t= { .type = NLA_U32 }, \\\n"
+        "\t[FRA_UID_RANGE]\t= { .len = sizeof(struct fib_rule_uid_range) }\n",
+        1,
+    )
+
+
+patch_file("include/net/fib_rules.h", patch_net_fib_rules_h)
+
+
+def patch_core_fib_rules_c(s):
+    if "FRA_UID_RANGE" in s:
+        return s + "\n"
+    # a) fib_nl_newrule
+    anchor_new = """\tif (tb[FRA_UID_START] || tb[FRA_UID_END]) {
+\t\tif (tb[FRA_UID_START] && tb[FRA_UID_END]) {
+\t\t\trule->uid_start = fib_nl_uid(tb[FRA_UID_START]);
+\t\t\trule->uid_end = fib_nl_uid(tb[FRA_UID_END]);
+\t\t}
+\t\tif (!uid_valid(rule->uid_start) ||
+\t\t    !uid_valid(rule->uid_end) ||
+\t\t    !uid_lte(rule->uid_start, rule->uid_end))
+\t\tgoto errout_free;
+\t}"""
+    assert anchor_new in s, "fib_nl_newrule UID anchor not found"
+    add_new = anchor_new + """ else if (tb[FRA_UID_RANGE]) {
+\t\tstruct fib_rule_uid_range *r_uid = nla_data(tb[FRA_UID_RANGE]);
+\t\trule->uid_start = r_uid->start;
+\t\trule->uid_end = r_uid->end;
+\t\tif (!uid_valid(rule->uid_start) ||
+\t\t    !uid_valid(rule->uid_end) ||
+\t\t    !uid_lte(rule->uid_start, rule->uid_end))
+\t\t\tgoto errout_free;
+\t}"""
+    s = s.replace(anchor_new, add_new, 1)
+
+    # b) fib_nl_delrule
+    anchor_del = """\t\tif (tb[FRA_UID_END] &&
+\t\t    !uid_eq(rule->uid_end, fib_nl_uid(tb[FRA_UID_END])))
+\t\t\tcontinue;"""
+    assert anchor_del in s, "fib_nl_delrule UID anchor not found"
+    add_del = anchor_del + """
+
+\t\tif (tb[FRA_UID_RANGE]) {
+\t\t\tstruct fib_rule_uid_range *r_uid = nla_data(tb[FRA_UID_RANGE]);
+\t\t\tif (!uid_eq(rule->uid_start, r_uid->start) ||
+\t\t\t    !uid_eq(rule->uid_end, r_uid->end))
+\t\t\t\tcontinue;
+\t\t}"""
+    s = s.replace(anchor_del, add_del, 1)
+
+    # c) fib_nlmsg_size
+    anchor_sz = "\t\t\t + nla_total_size(4); /* FRA_UID_END */"
+    assert anchor_sz in s, "fib_nlmsg_size UID anchor not found"
+    s = s.replace(
+        anchor_sz,
+        "\t\t\t + nla_total_size(4) /* FRA_UID_END */\n"
+        "\t\t\t + nla_total_size(sizeof(struct fib_rule_uid_range)); /* FRA_UID_RANGE */",
+        1,
+    )
+
+    # d) fib_nl_fill_rule
+    anchor_fill = """\tif (uid_valid(rule->uid_end))
+\t     nla_put_uid(skb, FRA_UID_END, rule->uid_end);"""
+    assert anchor_fill in s, "fib_nl_fill_rule UID anchor not found"
+    add_fill = anchor_fill + """
+
+\tif (uid_valid(rule->uid_start) && uid_valid(rule->uid_end)) {
+\t\tstruct fib_rule_uid_range r_uid = {
+\t\t\t.start = rule->uid_start,
+\t\t\t.end = rule->uid_end,
+\t\t};
+\t\tNLA_PUT(skb, FRA_UID_RANGE, sizeof(r_uid), &r_uid);
+\t}"""
+    s = s.replace(anchor_fill, add_fill, 1)
+    return s
+
+
+patch_file("net/core/fib_rules.c", patch_core_fib_rules_c)
+
 print("ALL SURGICAL LOS18 KERNEL PATCHES APPLIED!")
