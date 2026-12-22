@@ -487,12 +487,12 @@ def patch_arm_kconfig(s):
     anchor = "config CC_STACKPROTECTOR\n"
     assert anchor in s, "config CC_STACKPROTECTOR anchor not found"
     add = """config HAVE_ARCH_SECCOMP_FILTER
-\tbool
+\tdef_bool y
 
 config SECCOMP_FILTER
-\tdef_bool y
+\tbool "Enable seccomp filter (BPF) for Android 11 libminijail"
 \tdepends on HAVE_ARCH_SECCOMP_FILTER && SECCOMP && NET
-\tprompt "Enable seccomp filter (BPF) for Android 11 libminijail"
+\tdefault y
 
 """
     return s.replace(anchor, add + anchor, 1)
