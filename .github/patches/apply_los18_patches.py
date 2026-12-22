@@ -479,4 +479,25 @@ static void functionfs_release_dev_callback(struct ffs_data *ffs_data)
 
 patch_file("drivers/usb/gadget/android.c", patch_android_usb_c)
 
+
+# 18. arch/arm/Kconfig: define HAVE_ARCH_SECCOMP_FILTER & SECCOMP_FILTER so CONFIG_SECCOMP_FILTER=y sticks
+def patch_arm_kconfig(s):
+    if "config SECCOMP_FILTER" in s:
+        return s + "\n"
+    anchor = "config CC_STACKPROTECTOR\n"
+    assert anchor in s, "config CC_STACKPROTECTOR anchor not found"
+    add = """config HAVE_ARCH_SECCOMP_FILTER
+\tbool
+
+config SECCOMP_FILTER
+\tdef_bool y
+\tdepends on HAVE_ARCH_SECCOMP_FILTER && SECCOMP && NET
+\tprompt "Enable seccomp filter (BPF) for Android 11 libminijail"
+
+"""
+    return s.replace(anchor, add + anchor, 1)
+
+
+patch_file("arch/arm/Kconfig", patch_arm_kconfig)
+
 print("ALL SURGICAL LOS18 KERNEL PATCHES APPLIED!")

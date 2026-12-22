@@ -68,7 +68,11 @@ jobs:
             arch/arm/lib/getuser.S \
             include/linux/syscalls.h \
             drivers/usb/gadget/f_fs.c \
-            include/linux/usb/functionfs.h
+            include/linux/usb/functionfs.h \
+            fs/timerfd.c \
+            kernel/time/alarmtimer.c \
+            include/linux/alarmtimer.h \
+            include/linux/timerfd.h
 
           # 1. SELinux + Ambient Capabilities (lineage-18.1)
           rm -rf security/selinux
@@ -114,6 +118,12 @@ jobs:
           cp /tmp/virgo-kernel/include/linux/usb/functionfs.h include/linux/usb/functionfs.h
           sed -i '/MODULE_ALIAS_FS/d' drivers/usb/gadget/f_fs.c
           sed -i 's/function\.fs_descriptors/function.descriptors/g' drivers/usb/gadget/f_fs.c
+          # 5b. Alarm timers in timerfd_create() (CLOCK_REALTIME_ALARM / CLOCK_BOOTTIME_ALARM for Android 11 AlarmManagerService)
+          cp /tmp/virgo-kernel/fs/timerfd.c fs/timerfd.c
+          cp /tmp/virgo-kernel/kernel/time/alarmtimer.c kernel/time/alarmtimer.c
+          cp /tmp/virgo-kernel/include/linux/alarmtimer.h include/linux/alarmtimer.h
+          cp /tmp/virgo-kernel/include/linux/timerfd.h include/linux/timerfd.h
+          sed -i 's/#if defined(CONFIG_RTC_DRV_QPNP) && defined(CONFIG_MSM_PM)/#if 0/' kernel/time/alarmtimer.c
           if ! grep -q "HAVE_ARCH_SECCOMP_FILTER" arch/arm/Kconfig; then
             sed -i '/select HAVE_SPARSE_IRQ/a \	select HAVE_ARCH_SECCOMP_FILTER' arch/arm/Kconfig
           fi
@@ -206,7 +216,9 @@ jobs:
           fi
 
           make O=out HOSTCC="gcc -fcommon" CC="${CROSS_COMPILE}gcc" pa23_defconfig
-          grep -E "^CONFIG_SHMDS=y$|^CONFIG_MPU_SENSORS_MPU9150=y$|^CONFIG_SHMDS_POLARITY_1=y$|^CONFIG_PROC_DEVICETREE=y$|^CONFIG_SECCOMP=y$|^CONFIG_FUSE_FS=y$|^CONFIG_ANDROID_BINDER_DEVICES=" out/.config
+          grep -E "^CONFIG_SHMDS=y$|^CONFIG_MPU_SENSORS_MPU9150=y$|^CONFIG_SHMDS_POLARITY_1=y$|^CONFIG_PROC_DEVICETREE=y$|^CONFIG_SECCOMP=y$|^CONFIG_SECCOMP_FILTER=y$|^CONFIG_QPNP_VIBRATOR=y$|^CONFIG_FUSE_FS=y$|^CONFIG_ANDROID_BINDER_DEVICES=" out/.config
+          grep -q "^CONFIG_SECCOMP_FILTER=y$" out/.config
+          grep -q "^CONFIG_QPNP_VIBRATOR=y$" out/.config
           ! grep -q "^CONFIG_ANDROID_BINDER_IPC_32BIT=y" out/.config
           ! grep -q "^CONFIG_SDCARD_FS=y" out/.config
           ! grep -q "^CONFIG_MSM_RMNET=y" out/.config
