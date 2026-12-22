@@ -72,7 +72,8 @@ jobs:
             fs/timerfd.c \
             kernel/time/alarmtimer.c \
             include/linux/alarmtimer.h \
-            include/linux/timerfd.h
+            include/linux/timerfd.h \
+            include/asm-generic/siginfo.h
 
           # 1. SELinux + Ambient Capabilities (lineage-18.1)
           rm -rf security/selinux
@@ -104,6 +105,7 @@ jobs:
           cp /tmp/virgo-kernel/include/linux/random.h include/linux/random.h
           cp /tmp/virgo-kernel/kernel/seccomp.c kernel/seccomp.c
           cp /tmp/virgo-kernel/include/linux/seccomp.h include/linux/seccomp.h
+          cp /tmp/virgo-kernel/include/asm-generic/siginfo.h include/asm-generic/siginfo.h
           cp /tmp/virgo-kernel/include/linux/filter.h include/linux/filter.h
           cp /tmp/virgo-kernel/net/core/filter.c net/core/filter.c
           cp /tmp/virgo-kernel/arch/arm/kernel/ptrace.c arch/arm/kernel/ptrace.c
