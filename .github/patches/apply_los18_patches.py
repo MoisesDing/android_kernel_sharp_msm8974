@@ -644,4 +644,60 @@ def patch_core_fib_rules_c(s):
 
 patch_file("net/core/fib_rules.c", patch_core_fib_rules_c)
 
+
+# 22. arch/arm/mach-msm/clock-8974.c: 17 MHz GP1 MCLK + 78.qcom,camera clock lookup for Sharp 303SH front S5K8AAYX
+def patch_clock_8974_c(s):
+    anchor_freq = "\tF_MM(13000000,  gpll0,  10,  13,  60),\n"
+    if "F_MM(17000000," not in s:
+        assert anchor_freq in s, "ftbl_camss_gp0_1_clk 13MHz anchor not found"
+        s = s.replace(
+            anchor_freq,
+            anchor_freq + "\tF_MM(17000000, mmpll0,   1,   1,  47),\n",
+            1,
+        )
+    anchor_clk = '\tCLK_LOOKUP("cam_clk", camss_gp1_clk.c, "90.qcom,camera"),\n'
+    if '"78.qcom,camera"' not in s:
+        assert anchor_clk in s, "msm_clocks_8974_only 90.qcom,camera anchor not found"
+        s = s.replace(
+            anchor_clk,
+            anchor_clk
+            + '\tCLK_LOOKUP("cam_src_clk", mmss_gp1_clk_src.c, "78.qcom,camera"),\n'
+            + '\tCLK_LOOKUP("cam_clk", camss_gp1_clk.c, "78.qcom,camera"),\n',
+            1,
+        )
+    return s
+
+
+patch_file("arch/arm/mach-msm/clock-8974.c", patch_clock_8974_c)
+
+
+# 23. drivers/media/platform/msm/camera_v2/Kconfig & sensor/Makefile: wire S5K8AAYX front camera driver
+def patch_camera_v2_kconfig(s):
+    if "config S5K8AAYX" in s:
+        return s + "\n"
+    anchor = "config MT9M114\n"
+    assert anchor in s, "config MT9M114 anchor not found"
+    add = """config S5K8AAYX
+\tbool "Sensor S5K8AAYX (YUV 1.2MP Sharp 303SH front)"
+\tdepends on MSMB_CAMERA
+\t---help---
+\t\tSamsung S5K8AAYX 1.2MP YUV SOC front camera sensor for Sharp 303SH.
+
+"""
+    return s.replace(anchor, add + anchor, 1)
+
+
+patch_file("drivers/media/platform/msm/camera_v2/Kconfig", patch_camera_v2_kconfig)
+
+
+def patch_camera_sensor_makefile(s):
+    if "CONFIG_S5K8AAYX" in s:
+        return s + "\n"
+    anchor = "obj-$(CONFIG_MT9M114) += mt9m114.o\n"
+    assert anchor in s, "CONFIG_MT9M114 Makefile anchor not found"
+    return s.replace(anchor, anchor + "obj-$(CONFIG_S5K8AAYX) += s5k8aayx.o\n", 1)
+
+
+patch_file("drivers/media/platform/msm/camera_v2/sensor/Makefile", patch_camera_sensor_makefile)
+
 print("ALL SURGICAL LOS18 KERNEL PATCHES APPLIED!")

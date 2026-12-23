@@ -59,11 +59,13 @@
 		status = "ok";
 	};
 
-	/* Front Camera: Samsung S5K8AAYX (CCI master 1, CSIPHY2/CSID2) */
-	qcom,camera@2 {
+	/* Front Camera: Samsung S5K8AAYX (1.2MP YUV SOC, CCI master 1, CSIPHY2/CSID2) */
+	qcom,camera@78 {
 		cell-index = <2>;
-		compatible = "qcom,camera";
-		reg = <0x2>;
+		compatible = "qcom,s5k8aayx";
+		reg = <0x78>;
+		qcom,slave-id = <0x78 0x40 0x8aa>;
+		qcom,sensor-name = "mt9m114";
 		qcom,csiphy-sd-index = <2>;
 		qcom,csid-sd-index = <2>;
 		qcom,mount-angle = <270>;
@@ -88,7 +90,7 @@
 		qcom,csi-lane-assign = <0x4320>;
 		qcom,csi-lane-mask = <0x3>;
 		qcom,sensor-position = <1>;
-		qcom,sensor-mode = <0>;
+		qcom,sensor-mode = <1>;
 		qcom,cci-master = <1>;
 		status = "ok";
 	};
