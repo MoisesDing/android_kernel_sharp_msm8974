@@ -59,6 +59,10 @@
 	#define	SHTPS_MODULE_PARAM_ENABLE
 	#define	SHTPS_DEBUG_VARIABLE_DEFINES
 	#define SHTPS_CREATE_KOBJ_ENABLE
+#else
+	/* Expose runtime sysfs tuning knobs without noisy debug logging */
+	#define	SHTPS_MODULE_PARAM_ENABLE
+	#define	SHTPS_DEBUG_VARIABLE_DEFINES
 #endif
 
 #define	SHTPS_LOG_ERROR_ENABLE
@@ -287,14 +291,14 @@
 /* -----------------------------------------------------------------------------------
  */
 #if defined( SHTPS_DEBUG_VARIABLE_DEFINES )
-	static int SHTPS_DRAG_DIR_FIX_CNT =				3;
+	static int SHTPS_DRAG_DIR_FIX_CNT =				1;
 
 	#if defined( SHTPS_MODULE_PARAM_ENABLE )
 		module_param(SHTPS_DRAG_DIR_FIX_CNT, int, S_IRUGO | S_IWUSR);
 	#endif /* SHTPS_MODULE_PARAM_ENABLE */
 
-	static int SHTPS_DRAG_THRESH_VAL_X_ZERO = 		4;
-	static int SHTPS_DRAG_THRESH_VAL_Y_ZERO = 		4;
+	static int SHTPS_DRAG_THRESH_VAL_X_ZERO = 		1;
+	static int SHTPS_DRAG_THRESH_VAL_Y_ZERO = 		1;
 	static int SHTPS_DRAG_THRESH_RETURN_TIME_ZERO =	250;
 
 	#if defined( SHTPS_MODULE_PARAM_ENABLE )
@@ -312,6 +316,18 @@
 	static int SHTPS_DRAG_THRESH_VAL_Y_1ST_MULTI =	CONFIG_SHTPS_SY3000_MULTI_1ST_DRSTEP;
 	static int SHTPS_DRAG_THRESH_VAL_Y_2ND_MULTI =	CONFIG_SHTPS_SY3000_MULTI_2ND_DRSTEP;
 	static int SHTPS_DRAG_THRESH_RETURN_TIME =		250;
+
+	#if defined( SHTPS_MODULE_PARAM_ENABLE )
+		module_param(SHTPS_DRAG_THRESH_VAL_X_1ST, int, S_IRUGO | S_IWUSR);
+		module_param(SHTPS_DRAG_THRESH_VAL_X_2ND, int, S_IRUGO | S_IWUSR);
+		module_param(SHTPS_DRAG_THRESH_VAL_X_1ST_MULTI, int, S_IRUGO | S_IWUSR);
+		module_param(SHTPS_DRAG_THRESH_VAL_X_2ND_MULTI, int, S_IRUGO | S_IWUSR);
+		module_param(SHTPS_DRAG_THRESH_VAL_Y_1ST, int, S_IRUGO | S_IWUSR);
+		module_param(SHTPS_DRAG_THRESH_VAL_Y_2ND, int, S_IRUGO | S_IWUSR);
+		module_param(SHTPS_DRAG_THRESH_VAL_Y_1ST_MULTI, int, S_IRUGO | S_IWUSR);
+		module_param(SHTPS_DRAG_THRESH_VAL_Y_2ND_MULTI, int, S_IRUGO | S_IWUSR);
+		module_param(SHTPS_DRAG_THRESH_RETURN_TIME, int, S_IRUGO | S_IWUSR);
+	#endif /* SHTPS_MODULE_PARAM_ENABLE */
 #else /* #if defined( SHTPS_DEBUG_VARIABLE_DEFINES ) */
 	#define SHTPS_DRAG_DIR_FIX_CNT					3
 
@@ -1374,7 +1390,7 @@
 	#define SHTPS_DRAG_SMOOTH_FIXED_TO_INT(val)			((val) >> SHTPS_DRAG_SMOOTH_FIXED_SHIFT)
 
 	#if defined( SHTPS_DEBUG_VARIABLE_DEFINES )
-		static int SHTPS_DRAG_SMOOTH_DISABLE = 			0;
+		static int SHTPS_DRAG_SMOOTH_DISABLE = 			1;
 		static int SHTPS_DRAG_SMOOTH_LEAVE_MAX_DOT = 	10;
 		static int SHTPS_DRAG_SMOOTH_COUNT_MIN = 		5;
 		static int SHTPS_DRAG_SMOOTH_COUNT_MAX = 		20;
