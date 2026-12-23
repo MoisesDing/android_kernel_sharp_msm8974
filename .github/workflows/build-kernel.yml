@@ -221,6 +221,7 @@ jobs:
           grep -E "^CONFIG_SHMDS=y$|^CONFIG_MPU_SENSORS_MPU9150=y$|^CONFIG_SHMDS_POLARITY_1=y$|^CONFIG_PROC_DEVICETREE=y$|^CONFIG_SECCOMP=y$|^CONFIG_SECCOMP_FILTER=y$|^CONFIG_QPNP_VIBRATOR=y$|^CONFIG_FUSE_FS=y$|^CONFIG_ANDROID_BINDER_DEVICES=" out/.config
           grep -q "^CONFIG_SECCOMP_FILTER=y$" out/.config
           grep -q "^CONFIG_QPNP_VIBRATOR=y$" out/.config
+          grep -q "^CONFIG_S5K8AAYX=y$" out/.config
           ! grep -q "^CONFIG_ANDROID_BINDER_IPC_32BIT=y" out/.config
           ! grep -q "^CONFIG_SDCARD_FS=y" out/.config
           ! grep -q "^CONFIG_MSM_RMNET=y" out/.config
