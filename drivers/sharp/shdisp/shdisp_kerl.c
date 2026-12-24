@@ -46,6 +46,7 @@
 #include <linux/delay.h>
 #include <linux/proc_fs.h>
 #include <linux/fb.h>
+#include <linux/leds.h>
 #ifdef CONFIG_TOUCHSCREEN_SHTPS
 #include <sharp/shtps_dev.h>
 #endif /* CONFIG_TOUCHSCREEN_SHTPS */
@@ -10696,6 +10697,346 @@ static int shdisp_check_shutdown(void){
 }
 
 /* ------------------------------------------------------------------------- */
+/* PA23 Standard /sys/class/leds/{red,green,blue,rgb} -> BDIC TRI_LED bridge */
+/* ------------------------------------------------------------------------- */
+#ifndef CONFIG_SHLCDC_LED_BD2802GU
+struct shdisp_pa23_led_state {
+    spinlock_t lock;
+    struct delayed_work work;
+    struct led_classdev cdev_r;
+    struct led_classdev cdev_g;
+    struct led_classdev cdev_b;
+    struct led_classdev cdev_rgb;
+    unsigned int r, g, b;
+    unsigned int blink_r, blink_g, blink_b;
+    unsigned int pause_lo;
+    unsigned int pause_hi;
+    unsigned int ramp_step_ms;
+    unsigned int start_idx;
+    unsigned int blink_en;
+    unsigned int shdisp_mode; /* 0=normal, 1=blink, 2=firefly (default) */
+    int initialized;
+};
+
+static struct shdisp_pa23_led_state shdisp_pa23_led = {
+    .shdisp_mode = 2,
+};
+
+static void shdisp_pa23_led_schedule(void)
+{
+    if (!shdisp_pa23_led.initialized)
+        return;
+    cancel_delayed_work(&shdisp_pa23_led.work);
+    schedule_delayed_work(&shdisp_pa23_led.work, msecs_to_jiffies(30));
+}
+
+static unsigned int shdisp_pa23_parse_duty_peak(const char *buf)
+{
+    unsigned int peak = 0;
+    const char *p = buf;
+
+    while (*p) {
+        unsigned int val = 0;
+        int has_digit = 0;
+        while (*p && (*p < '0' || *p > '9'))
+            p++;
+        while (*p >= '0' && *p <= '9') {
+            val = val * 10 + (*p - '0');
+            has_digit = 1;
+            p++;
+        }
+        if (has_digit && val > peak)
+            peak = val;
+    }
+    return peak;
+}
+
+static void shdisp_pa23_led_work_fn(struct work_struct *work)
+{
+    unsigned long flags;
+    unsigned int r, g, b, max_c, blink_en, pause_lo, pause_hi, mode;
+    struct shdisp_tri_led tri_led;
+
+    if (shdisp_check_initialized() != SHDISP_RESULT_SUCCESS)
+        return;
+    if (shdisp_check_clmr_exist() != SHDISP_RESULT_SUCCESS)
+        return;
+    if (shdisp_SYS_FWCMD_istimeoutexception())
+        return;
+
+    spin_lock_irqsave(&shdisp_pa23_led.lock, flags);
+    blink_en = shdisp_pa23_led.blink_en;
+    mode = shdisp_pa23_led.shdisp_mode;
+    pause_lo = shdisp_pa23_led.pause_lo;
+    pause_hi = shdisp_pa23_led.pause_hi;
+    if (blink_en) {
+        r = shdisp_pa23_led.blink_r;
+        g = shdisp_pa23_led.blink_g;
+        b = shdisp_pa23_led.blink_b;
+        if (r == 0 && g == 0 && b == 0) {
+            r = shdisp_pa23_led.r;
+            g = shdisp_pa23_led.g;
+            b = shdisp_pa23_led.b;
+        }
+    } else {
+        r = shdisp_pa23_led.r;
+        g = shdisp_pa23_led.g;
+        b = shdisp_pa23_led.b;
+    }
+    spin_unlock_irqrestore(&shdisp_pa23_led.lock, flags);
+
+    memset(&tri_led, 0, sizeof(tri_led));
+    max_c = r;
+    if (g > max_c) max_c = g;
+    if (b > max_c) max_c = b;
+
+    if (max_c > 0) {
+        tri_led.red   = (r * 4 >= max_c) ? 1 : 0;
+        tri_led.green = (g * 4 >= max_c) ? 1 : 0;
+        tri_led.blue  = (b * 4 >= max_c) ? 1 : 0;
+    }
+
+    if (max_c > 0 && blink_en && mode != 0) {
+        unsigned int period_s = (pause_lo + pause_hi + 1500) / 1000;
+        if (period_s < 2) period_s = 2;
+        if (period_s > 16) period_s = 16;
+        tri_led.led_mode = (mode == 1) ? SHDISP_TRI_LED_MODE_BLINK : SHDISP_TRI_LED_MODE_FIREFLY;
+        tri_led.ontime   = SHDISP_TRI_LED_ONTIME_TYPE1;
+        tri_led.interval = (int)(period_s - 1); /* SHDISP_TRI_LED_INTERVAL_2S == 1 */
+        tri_led.count    = SHDISP_TRI_LED_COUNT_NONE;
+    } else {
+        tri_led.led_mode = SHDISP_TRI_LED_MODE_NORMAL;
+    }
+
+    shdisp_semaphore_start_with_pll_on();
+    shdisp_SQE_tri_led_set_color(&tri_led);
+    shdisp_semaphore_end_with_pll_off(__func__);
+}
+
+static void shdisp_pa23_led_brightness_set(struct led_classdev *cdev,
+                                           enum led_brightness value)
+{
+    unsigned long flags;
+    unsigned int v = (unsigned int)value;
+
+    spin_lock_irqsave(&shdisp_pa23_led.lock, flags);
+    if (cdev == &shdisp_pa23_led.cdev_r)
+        shdisp_pa23_led.r = v;
+    else if (cdev == &shdisp_pa23_led.cdev_g)
+        shdisp_pa23_led.g = v;
+    else if (cdev == &shdisp_pa23_led.cdev_b)
+        shdisp_pa23_led.b = v;
+    spin_unlock_irqrestore(&shdisp_pa23_led.lock, flags);
+
+    shdisp_pa23_led_schedule();
+}
+
+static ssize_t shdisp_pa23_duty_pcts_store(struct device *dev,
+        struct device_attribute *attr, const char *buf, size_t count)
+{
+    struct led_classdev *cdev = dev_get_drvdata(dev);
+    unsigned int peak = shdisp_pa23_parse_duty_peak(buf);
+    unsigned long flags;
+
+    spin_lock_irqsave(&shdisp_pa23_led.lock, flags);
+    if (cdev == &shdisp_pa23_led.cdev_r)
+        shdisp_pa23_led.blink_r = peak;
+    else if (cdev == &shdisp_pa23_led.cdev_g)
+        shdisp_pa23_led.blink_g = peak;
+    else if (cdev == &shdisp_pa23_led.cdev_b)
+        shdisp_pa23_led.blink_b = peak;
+    spin_unlock_irqrestore(&shdisp_pa23_led.lock, flags);
+
+    return count;
+}
+
+static ssize_t shdisp_pa23_duty_pcts_show(struct device *dev,
+        struct device_attribute *attr, char *buf)
+{
+    struct led_classdev *cdev = dev_get_drvdata(dev);
+    unsigned int peak = 0;
+    if (cdev == &shdisp_pa23_led.cdev_r) peak = shdisp_pa23_led.blink_r;
+    else if (cdev == &shdisp_pa23_led.cdev_g) peak = shdisp_pa23_led.blink_g;
+    else if (cdev == &shdisp_pa23_led.cdev_b) peak = shdisp_pa23_led.blink_b;
+    return snprintf(buf, PAGE_SIZE, "%u\n", peak);
+}
+
+static ssize_t shdisp_pa23_pause_lo_store(struct device *dev,
+        struct device_attribute *attr, const char *buf, size_t count)
+{
+    unsigned long val = 0;
+    unsigned long flags;
+    if (kstrtoul(buf, 10, &val) == 0) {
+        spin_lock_irqsave(&shdisp_pa23_led.lock, flags);
+        shdisp_pa23_led.pause_lo = (unsigned int)val;
+        spin_unlock_irqrestore(&shdisp_pa23_led.lock, flags);
+    }
+    return count;
+}
+
+static ssize_t shdisp_pa23_pause_lo_show(struct device *dev,
+        struct device_attribute *attr, char *buf)
+{
+    return snprintf(buf, PAGE_SIZE, "%u\n", shdisp_pa23_led.pause_lo);
+}
+
+static ssize_t shdisp_pa23_pause_hi_store(struct device *dev,
+        struct device_attribute *attr, const char *buf, size_t count)
+{
+    unsigned long val = 0;
+    unsigned long flags;
+    if (kstrtoul(buf, 10, &val) == 0) {
+        spin_lock_irqsave(&shdisp_pa23_led.lock, flags);
+        shdisp_pa23_led.pause_hi = (unsigned int)val;
+        spin_unlock_irqrestore(&shdisp_pa23_led.lock, flags);
+    }
+    return count;
+}
+
+static ssize_t shdisp_pa23_pause_hi_show(struct device *dev,
+        struct device_attribute *attr, char *buf)
+{
+    return snprintf(buf, PAGE_SIZE, "%u\n", shdisp_pa23_led.pause_hi);
+}
+
+static ssize_t shdisp_pa23_ramp_step_store(struct device *dev,
+        struct device_attribute *attr, const char *buf, size_t count)
+{
+    unsigned long val = 0;
+    if (kstrtoul(buf, 10, &val) == 0)
+        shdisp_pa23_led.ramp_step_ms = (unsigned int)val;
+    return count;
+}
+
+static ssize_t shdisp_pa23_ramp_step_show(struct device *dev,
+        struct device_attribute *attr, char *buf)
+{
+    return snprintf(buf, PAGE_SIZE, "%u\n", shdisp_pa23_led.ramp_step_ms);
+}
+
+static ssize_t shdisp_pa23_start_idx_store(struct device *dev,
+        struct device_attribute *attr, const char *buf, size_t count)
+{
+    unsigned long val = 0;
+    if (kstrtoul(buf, 10, &val) == 0)
+        shdisp_pa23_led.start_idx = (unsigned int)val;
+    return count;
+}
+
+static ssize_t shdisp_pa23_start_idx_show(struct device *dev,
+        struct device_attribute *attr, char *buf)
+{
+    return snprintf(buf, PAGE_SIZE, "%u\n", shdisp_pa23_led.start_idx);
+}
+
+static ssize_t shdisp_pa23_rgb_blink_store(struct device *dev,
+        struct device_attribute *attr, const char *buf, size_t count)
+{
+    unsigned long val = 0;
+    unsigned long flags;
+    if (kstrtoul(buf, 10, &val) == 0) {
+        spin_lock_irqsave(&shdisp_pa23_led.lock, flags);
+        shdisp_pa23_led.blink_en = val ? 1 : 0;
+        spin_unlock_irqrestore(&shdisp_pa23_led.lock, flags);
+        shdisp_pa23_led_schedule();
+    }
+    return count;
+}
+
+static ssize_t shdisp_pa23_rgb_blink_show(struct device *dev,
+        struct device_attribute *attr, char *buf)
+{
+    return snprintf(buf, PAGE_SIZE, "%u\n", shdisp_pa23_led.blink_en);
+}
+
+static ssize_t shdisp_pa23_mode_store(struct device *dev,
+        struct device_attribute *attr, const char *buf, size_t count)
+{
+    unsigned long flags;
+    unsigned int mode = shdisp_pa23_led.shdisp_mode;
+    if (!strncmp(buf, "normal", 6) || buf[0] == '0')
+        mode = 0;
+    else if (!strncmp(buf, "blink", 5) || buf[0] == '1')
+        mode = 1;
+    else if (!strncmp(buf, "firefly", 7) || buf[0] == '2')
+        mode = 2;
+
+    spin_lock_irqsave(&shdisp_pa23_led.lock, flags);
+    shdisp_pa23_led.shdisp_mode = mode;
+    spin_unlock_irqrestore(&shdisp_pa23_led.lock, flags);
+    shdisp_pa23_led_schedule();
+    return count;
+}
+
+static ssize_t shdisp_pa23_mode_show(struct device *dev,
+        struct device_attribute *attr, char *buf)
+{
+    const char *name = (shdisp_pa23_led.shdisp_mode == 0) ? "normal" :
+                       (shdisp_pa23_led.shdisp_mode == 1) ? "blink" : "firefly";
+    return snprintf(buf, PAGE_SIZE, "%s (%u)\n", name, shdisp_pa23_led.shdisp_mode);
+}
+
+static DEVICE_ATTR(duty_pcts, 0664, shdisp_pa23_duty_pcts_show, shdisp_pa23_duty_pcts_store);
+static DEVICE_ATTR(pause_lo, 0664, shdisp_pa23_pause_lo_show, shdisp_pa23_pause_lo_store);
+static DEVICE_ATTR(pause_hi, 0664, shdisp_pa23_pause_hi_show, shdisp_pa23_pause_hi_store);
+static DEVICE_ATTR(ramp_step_ms, 0664, shdisp_pa23_ramp_step_show, shdisp_pa23_ramp_step_store);
+static DEVICE_ATTR(start_idx, 0664, shdisp_pa23_start_idx_show, shdisp_pa23_start_idx_store);
+static DEVICE_ATTR(blink, 0664, shdisp_pa23_rgb_blink_show, shdisp_pa23_rgb_blink_store);
+static DEVICE_ATTR(rgb_blink, 0664, shdisp_pa23_rgb_blink_show, shdisp_pa23_rgb_blink_store);
+static DEVICE_ATTR(shdisp_mode, 0664, shdisp_pa23_mode_show, shdisp_pa23_mode_store);
+
+static int shdisp_pa23_register_chan(struct led_classdev *cdev, const char *name)
+{
+    int ret;
+    cdev->name = name;
+    cdev->max_brightness = 255;
+    cdev->brightness_set = shdisp_pa23_led_brightness_set;
+    ret = led_classdev_register(NULL, cdev);
+    if (ret)
+        return ret;
+    device_create_file(cdev->dev, &dev_attr_duty_pcts);
+    device_create_file(cdev->dev, &dev_attr_pause_lo);
+    device_create_file(cdev->dev, &dev_attr_pause_hi);
+    device_create_file(cdev->dev, &dev_attr_ramp_step_ms);
+    device_create_file(cdev->dev, &dev_attr_start_idx);
+    device_create_file(cdev->dev, &dev_attr_blink);
+    return 0;
+}
+
+static void shdisp_pa23_leds_init(void)
+{
+    spin_lock_init(&shdisp_pa23_led.lock);
+    INIT_DELAYED_WORK(&shdisp_pa23_led.work, shdisp_pa23_led_work_fn);
+
+    shdisp_pa23_register_chan(&shdisp_pa23_led.cdev_r, "red");
+    shdisp_pa23_register_chan(&shdisp_pa23_led.cdev_g, "green");
+    shdisp_pa23_register_chan(&shdisp_pa23_led.cdev_b, "blue");
+
+    shdisp_pa23_led.cdev_rgb.name = "rgb";
+    shdisp_pa23_led.cdev_rgb.max_brightness = 255;
+    shdisp_pa23_led.cdev_rgb.brightness_set = shdisp_pa23_led_brightness_set;
+    if (led_classdev_register(NULL, &shdisp_pa23_led.cdev_rgb) == 0) {
+        device_create_file(shdisp_pa23_led.cdev_rgb.dev, &dev_attr_rgb_blink);
+        device_create_file(shdisp_pa23_led.cdev_rgb.dev, &dev_attr_shdisp_mode);
+    }
+    shdisp_pa23_led.initialized = 1;
+    pr_info("shdisp: PA23 BDIC RGB LED bridge registered (/sys/class/leds/{red,green,blue,rgb})\n");
+}
+
+static void shdisp_pa23_leds_exit(void)
+{
+    if (!shdisp_pa23_led.initialized)
+        return;
+    shdisp_pa23_led.initialized = 0;
+    cancel_delayed_work_sync(&shdisp_pa23_led.work);
+    led_classdev_unregister(&shdisp_pa23_led.cdev_r);
+    led_classdev_unregister(&shdisp_pa23_led.cdev_g);
+    led_classdev_unregister(&shdisp_pa23_led.cdev_b);
+    led_classdev_unregister(&shdisp_pa23_led.cdev_rgb);
+}
+#endif /* CONFIG_SHLCDC_LED_BD2802GU */
+
+/* ------------------------------------------------------------------------- */
 /* shdisp_init                                                               */
 /* ------------------------------------------------------------------------- */
 
@@ -11007,6 +11348,10 @@ static int __init shdisp_init(void)
 
     shdisp_mipi_init();
 
+#ifndef CONFIG_SHLCDC_LED_BD2802GU
+    shdisp_pa23_leds_init();
+#endif
+
 #if defined(CONFIG_SHDISP_PANEL_GEMINI)
     if (shdisp_kerl_ctx.main_disp_status == SHDISP_MAIN_DISP_ON) {
         shdisp_panel_API_request_RateCtrl(1, SHDISP_PANEL_RATE_60_0, SHDISP_PANEL_RATE_1);
@@ -11075,6 +11420,9 @@ module_init(shdisp_init);
 
 static void shdisp_exit(void)
 {
+#ifndef CONFIG_SHLCDC_LED_BD2802GU
+    shdisp_pa23_leds_exit();
+#endif
     shdisp_fb_close();
 
 
