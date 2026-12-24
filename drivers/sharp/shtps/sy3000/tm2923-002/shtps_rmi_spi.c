@@ -602,7 +602,7 @@
 		#include <sharp/proximity.h>
 
 		#if defined( SHTPS_DEBUG_VARIABLE_DEFINES )
-			static int	SHTPS_LPWG_PROXIMITY_SUPPORT_ENABLE   = 1;
+			static int	SHTPS_LPWG_PROXIMITY_SUPPORT_ENABLE   = 0;
 			static int	SHTPS_LPWG_MIN_NOTIFY_CANCEL_INTERVAL = 800;
 			static int	SHTPS_LPWG_PROXIMITY_CHECK_PREWAIT    = 100;
 
@@ -4980,6 +4980,8 @@ static void shtps_lpwg_notify_interval_start(struct shtps_rmi_spi *ts)
 	SHTPS_LOG_DBG_PRINT("[LPWG] notify interval start\n");
 }
 
+static struct wake_lock shtps_wakeup_key_wl;
+
 static void shtps_lpwg_wakelock_init(struct shtps_rmi_spi *ts)
 {
 	memset(&ts->lpwg, 0, sizeof(ts->lpwg));
@@ -4988,13 +4990,14 @@ static void shtps_lpwg_wakelock_init(struct shtps_rmi_spi *ts)
 	ts->lpwg.lpwg_switch = 0;
 	ts->lpwg.tu_rezero_req = 0;
 	ts->lpwg.block_touchevent = 0;
-	ts->lpwg.lpwg_state  = SHTPS_LPWG_STATE_OFF;
+	ts->lpwg.lpwg_state  = SHTPS_LPWG_STATE_ON;
 	
 	#if defined(SHTPS_PROXIMITY_SUPPORT_ENABLE)
 		ts->lpwg_proximity_get_data = -1;
 	#endif /* SHTPS_PROXIMITY_SUPPORT_ENABLE */
 	
     wake_lock_init(&ts->lpwg.wake_lock, WAKE_LOCK_SUSPEND, "shtps_lpwg_wake_lock");
+	wake_lock_init(&shtps_wakeup_key_wl, WAKE_LOCK_SUSPEND, "shtps_wakeup_key_wl");
 	pm_qos_add_request(&ts->lpwg.pm_qos_lock_idle, PM_QOS_CPU_DMA_LATENCY, PM_QOS_DEFAULT_VALUE);
 	ts->lpwg.pm_qos_idle_value = SHTPS_LPWG_QOS_LATENCY_DEF_VALUE;
 	INIT_DELAYED_WORK(&ts->lpwg.notify_interval_delayed_work, shtps_lpwg_notify_interval_delayed_work_function);
@@ -5003,6 +5006,7 @@ static void shtps_lpwg_wakelock_init(struct shtps_rmi_spi *ts)
 static void shtps_lpwg_wakelock_destroy(struct shtps_rmi_spi *ts)
 {
    wake_lock_destroy(&ts->lpwg.wake_lock);
+   wake_lock_destroy(&shtps_wakeup_key_wl);
    pm_qos_remove_request(&ts->lpwg.pm_qos_lock_idle);
 }
 
@@ -5074,6 +5078,9 @@ static void shtps_set_lpwg_mode_on(struct shtps_rmi_spi *ts)
 	#if defined( SHTPS_PHYSICAL_KEY_ENABLE )
 		shtps_rmi_write(ts, ts->map.fn1A.ctrlBase + 1, 0x00);
 	#endif /* SHTPS_PHYSICAL_KEY_ENABLE */
+
+	ts->lpwg.fn11_ctrl92_enable_settings[0x00] = (u8)SHTPS_LPWG_ENABLE_GESTURE;
+	ts->lpwg.fn11_ctrl92_enable_settings[0x0F] = (u8)SHTPS_LPWG_SWIPE_MINIMUM_DISTANCE;
 	
 	shtps_rmi_write_block(ts, ts->map.fn11.ctrlBase + fn11_ctrl92_offset, ts->lpwg.fn11_ctrl92_enable_settings, 
 							sizeof(ts->lpwg.fn11_ctrl92_enable_settings));
@@ -10218,6 +10225,8 @@ static void shtps_notify_wakeup_event(struct shtps_rmi_spi *ts)
 	ts->lpwg.notify_time = jiffies;
 	ts->lpwg.notify_enable = 0;
 
+	wake_lock_timeout(&shtps_wakeup_key_wl, msecs_to_jiffies(1500));
+
 	input_report_key(ts->input_key, KEY_SWEEPON, 1);
 	input_sync(ts->input_key);
 
@@ -10768,7 +10777,7 @@ static void shtps_read_touchevent_insleep(struct shtps_rmi_spi *ts, int state)
 							(val == SHTPS_LPWG_DETECT_GESTURE_TYPE_SWIPE) ? "Swipe" :
 							(val == SHTPS_LPWG_DETECT_GESTURE_TYPE_DOUBLE_TAP) ? "Double Tap" : "Unkown");
 
-	if((val & SHTPS_LPWG_DETECT_GESTURE_TYPE_SWIPE) != 0){
+	if((val & (SHTPS_LPWG_DETECT_GESTURE_TYPE_SWIPE | SHTPS_LPWG_DETECT_GESTURE_TYPE_DOUBLE_TAP)) != 0){
 		if(ts->lpwg.notify_enable != 0)
 		{
 			#if defined(SHTPS_PROXIMITY_SUPPORT_ENABLE)
@@ -10786,7 +10795,7 @@ static void shtps_read_touchevent_insleep(struct shtps_rmi_spi *ts, int state)
 						}else{
 							SHTPS_LOG_DBG_PRINT("[LPWG] proximity near\n");
 						}
-					#endif /* SHTPS_ASYNC_OPEN_ENABL */
+					#endif /* SHTPS_ASYNC_OPEN_ENABLE */
 					}
 				}
 				else{
@@ -10801,7 +10810,7 @@ static void shtps_read_touchevent_insleep(struct shtps_rmi_spi *ts, int state)
 			SHTPS_LOG_DBG_PRINT("[LPWG] notify event blocked\n");
 		}
 	}else{
-		SHTPS_LOG_ERR_PRINT("LPWG: Not Support Gesture Type Detect\n");\
+		SHTPS_LOG_ERR_PRINT("LPWG: Not Support Gesture Type Detect (0x%02x)\n", val);
 	}
 
 	shtps_device_access_teardown(ts);
@@ -13833,6 +13842,28 @@ static int shtps_ioctl_lpwg_enable(struct shtps_rmi_spi *ts, unsigned long arg)
 
 	return 0;
 }
+
+static int shtps_lpwg_enable_param_val = 1;
+static int shtps_lpwg_enable_param_set(const char *val, const struct kernel_param *kp)
+{
+	int v = 0;
+	if (kstrtoint(val, 10, &v) != 0)
+		return -EINVAL;
+	shtps_lpwg_enable_param_val = v ? 1 : 0;
+	if (gShtps_rmi_spi)
+		shtps_ioctl_lpwg_enable(gShtps_rmi_spi, shtps_lpwg_enable_param_val ? SHTPS_LPWG_STATE_ON : SHTPS_LPWG_STATE_OFF);
+	return 0;
+}
+static int shtps_lpwg_enable_param_get(char *buffer, const struct kernel_param *kp)
+{
+	int v = gShtps_rmi_spi ? (gShtps_rmi_spi->lpwg.lpwg_state ? 1 : 0) : shtps_lpwg_enable_param_val;
+	return sprintf(buffer, "%d\n", v);
+}
+static const struct kernel_param_ops shtps_lpwg_enable_param_ops = {
+	.set = shtps_lpwg_enable_param_set,
+	.get = shtps_lpwg_enable_param_get,
+};
+module_param_cb(lpwg_enable, &shtps_lpwg_enable_param_ops, &shtps_lpwg_enable_param_val, 0664);
 #endif /* SHTPS_LPWG_MODE_ENABLE */
 
 static int shtps_ioctl_set_veilview_state(struct shtps_rmi_spi *ts, unsigned long arg)

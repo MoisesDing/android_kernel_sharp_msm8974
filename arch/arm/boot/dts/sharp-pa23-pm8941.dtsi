@@ -33,6 +33,10 @@
         qpnp_vibrator: qcom,vibrator@c000 {
         };
 
+        qcom,leds@d000 {
+            status = "disabled";
+        };
+
         qcom,leds@d800 {
             status = "disabled";
         };
