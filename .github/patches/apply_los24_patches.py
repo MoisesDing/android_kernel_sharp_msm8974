@@ -705,6 +705,21 @@ def patch_proc_base_c(s):
     return s.replace(old, new, 1)
 
 
+# 14. kernel/ptrace.c: allow sub-threads in same thread group to access /proc/self/fd links
+# Backport of upstream/bacon 10a793e6 ("__ptrace_may_access() should not deny sub-threads").
+def patch_ptrace_c(s):
+    if "if (same_thread_group(task, current))" in s:
+        return s + "\n"
+    old = """\t/* Don't let security modules deny introspection */
+\tif (task == current)
+\t\treturn 0;"""
+    new = """\t/* Don't let security modules deny introspection */
+\tif (same_thread_group(task, current))
+\t\treturn 0;"""
+    assert old in s, "__ptrace_may_access task == current anchor not found in kernel/ptrace.c"
+    return s.replace(old, new, 1)
+
+
 PATCHES = [
     ("security/selinux/ss/avtab.h", patch_avtab_h),
     ("security/selinux/ss/avtab.c", patch_avtab_c),
@@ -729,6 +744,7 @@ PATCHES = [
     ("drivers/md/dm-verity.c", patch_dm_verity_c),
     ("arch/arm/mach-msm/restart.c", patch_restart_c),
     ("fs/proc/base.c", patch_proc_base_c),
+    ("kernel/ptrace.c", patch_ptrace_c),
 ]
 
 
