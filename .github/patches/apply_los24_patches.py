@@ -613,6 +613,49 @@ def patch_dm_verity_c(s):
     return s.replace(old, new, 1)
 
 
+# 12. arch/arm/mach-msm/restart.c: warm-reset into Recovery (0x77665502) on kernel panic or bootloader reboot
+# Preserves /proc/last_kmsg across panics and avoids fastboot bootloops on PA23 (which has no fastboot mode).
+def patch_restart_c(s):
+    if "pa23_in_panic" in s:
+        return s + "\n"
+    old_var = "void *restart_reason;\n"
+    new_var = """void *restart_reason;
+static int pa23_in_panic;
+static int pa23_panic_prep_restart(struct notifier_block *this,
+\t\t\t\t   unsigned long event, void *ptr)
+{
+\tpa23_in_panic = 1;
+\treturn NOTIFY_DONE;
+}
+static struct notifier_block pa23_panic_blk = {
+\t.notifier_call = pa23_panic_prep_restart,
+};
+"""
+    assert old_var in s, "restart_reason not found in restart.c"
+    s = s.replace(old_var, new_var, 1)
+
+    old_warm = "\tif (get_dload_mode() || (cmd != NULL && cmd[0] != '\\0'))"
+    new_warm = "\tif (pa23_in_panic || get_dload_mode() || (cmd != NULL && cmd[0] != '\\0'))"
+    assert old_warm in s, "get_dload_mode warm reset check not found"
+    s = s.replace(old_warm, new_warm, 1)
+
+    old_cmd = """\tif (cmd != NULL) {
+\t\tif (!strncmp(cmd, "bootloader", 10)) {
+\t\t\t__raw_writel(0x77665500, restart_reason);"""
+    new_cmd = """\tif (pa23_in_panic) {
+\t\t__raw_writel(0x77665502, restart_reason);
+\t} else if (cmd != NULL) {
+\t\tif (!strncmp(cmd, "bootloader", 10)) {
+\t\t\t__raw_writel(0x77665502, restart_reason);"""
+    assert old_cmd in s, "restart.c cmd bootloader anchor not found"
+    s = s.replace(old_cmd, new_cmd, 1)
+
+    old_init = "\tmsm_tmr0_base = msm_timer_get_timer0_base();"
+    new_init = "\tatomic_notifier_chain_register(&panic_notifier_list, &pa23_panic_blk);\n\tmsm_tmr0_base = msm_timer_get_timer0_base();"
+    assert old_init in s, "msm_restart_init anchor not found"
+    return s.replace(old_init, new_init, 1)
+
+
 PATCHES = [
     ("security/selinux/ss/avtab.h", patch_avtab_h),
     ("security/selinux/ss/avtab.c", patch_avtab_c),
@@ -635,6 +678,7 @@ PATCHES = [
     ("kernel/fork.c", patch_fork_c),
     ("mm/madvise.c", patch_madvise_c),
     ("drivers/md/dm-verity.c", patch_dm_verity_c),
+    ("arch/arm/mach-msm/restart.c", patch_restart_c),
 ]
 
 
