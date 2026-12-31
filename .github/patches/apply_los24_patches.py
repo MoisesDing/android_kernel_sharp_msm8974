@@ -708,14 +708,14 @@ def patch_proc_base_c(s):
 # 14. kernel/ptrace.c: allow sub-threads in same thread group to access /proc/self/fd links
 # Backport of upstream/bacon 10a793e6 ("__ptrace_may_access() should not deny sub-threads").
 def patch_ptrace_c(s):
-    if "if (same_thread_group(task, current))" in s:
-        return s + "\n"
     old = """\t/* Don't let security modules deny introspection */
 \tif (task == current)
 \t\treturn 0;"""
     new = """\t/* Don't let security modules deny introspection */
 \tif (same_thread_group(task, current))
 \t\treturn 0;"""
+    if new in s:
+        return s + "\n"
     assert old in s, "__ptrace_may_access task == current anchor not found in kernel/ptrace.c"
     return s.replace(old, new, 1)
 
