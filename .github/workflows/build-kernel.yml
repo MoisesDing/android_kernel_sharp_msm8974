@@ -3,6 +3,7 @@ name: Build Sharp 303SH (PA23) Kernel
 on:
   push:
     branches:
+      - pa23-los24
       - pa23-los18
       - pa23-los14
       - mkm
@@ -130,6 +131,9 @@ jobs:
             sed -i '/select HAVE_SPARSE_IRQ/a \	select HAVE_ARCH_SECCOMP_FILTER' arch/arm/Kconfig
           fi
           python3 .github/patches/apply_los18_patches.py /tmp/virgo-kernel
+          if [ -f .github/patches/apply_los24_patches.py ]; then
+            python3 .github/patches/apply_los24_patches.py .
+          fi
 
           # 6. Prima 3.2.3.172 WLAN (sony cm-11.0) with PA23 2014 wcnss.mdt TLV trim
           git clone --depth 1 --filter=blob:none --sparse -b cm-11.0 \
@@ -218,10 +222,14 @@ jobs:
           fi
 
           make O=out HOSTCC="gcc -fcommon" CC="${CROSS_COMPILE}gcc" pa23_defconfig
-          grep -E "^CONFIG_SHMDS=y$|^CONFIG_MPU_SENSORS_MPU9150=y$|^CONFIG_SHMDS_POLARITY_1=y$|^CONFIG_PROC_DEVICETREE=y$|^CONFIG_SECCOMP=y$|^CONFIG_SECCOMP_FILTER=y$|^CONFIG_QPNP_VIBRATOR=y$|^CONFIG_FUSE_FS=y$|^CONFIG_ANDROID_BINDER_DEVICES=" out/.config
+          grep -E "^CONFIG_SHMDS=y$|^CONFIG_MPU_SENSORS_MPU9150=y$|^CONFIG_SHMDS_POLARITY_1=y$|^CONFIG_PROC_DEVICETREE=y$|^CONFIG_SECCOMP=y$|^CONFIG_SECCOMP_FILTER=y$|^CONFIG_QPNP_VIBRATOR=y$|^CONFIG_FUSE_FS=y$|^CONFIG_ANDROID_BINDER_DEVICES=|^CONFIG_CPUSETS=y$|^CONFIG_CGROUP_DEVICE=y$|^CONFIG_BLK_CGROUP=y$|^CONFIG_TMPFS_XATTR=y$" out/.config
           grep -q "^CONFIG_SECCOMP_FILTER=y$" out/.config
           grep -q "^CONFIG_QPNP_VIBRATOR=y$" out/.config
           grep -q "^CONFIG_S5K8AAYX=y$" out/.config
+          grep -q "^CONFIG_CPUSETS=y$" out/.config
+          grep -q "^CONFIG_BLK_CGROUP=y$" out/.config
+          grep -q "^CONFIG_TMPFS_XATTR=y$" out/.config
+          ! grep -q "^CONFIG_RT_GROUP_SCHED=y" out/.config
           ! grep -q "^CONFIG_ANDROID_BINDER_IPC_32BIT=y" out/.config
           ! grep -q "^CONFIG_SDCARD_FS=y" out/.config
           ! grep -q "^CONFIG_MSM_RMNET=y" out/.config
