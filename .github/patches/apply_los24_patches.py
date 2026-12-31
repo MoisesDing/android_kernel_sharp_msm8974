@@ -209,6 +209,9 @@ def patch_cgroup_c(s):
 
 # 5. kernel/cred.c: avoid put_cred_rcu panic under heavy Android 17 thread churn
 def patch_cred_c(s):
+    if "#include <linux/ratelimit.h>" not in s:
+        assert "#include <linux/export.h>\n" in s
+        s = s.replace("#include <linux/export.h>\n", "#include <linux/export.h>\n#include <linux/ratelimit.h>\n", 1)
     old = """\tif (atomic_read(&cred->usage) != 0)
 \t\tpanic("CRED: put_cred_rcu() sees %p with usage %d\\n",
 \t\t      cred, atomic_read(&cred->usage));"""
