@@ -192,19 +192,32 @@ struct cgroup_subsys cpuacct_subsys = {
     return s.replace(old, new, 1)
 
 
-# 4. kernel/cgroup.c: allow CAP_SYS_ADMIN / CAP_SYS_RESOURCE to attach tasks
+# 4. kernel/cgroup.c: allow CAP_SYS_ADMIN / CAP_SYS_RESOURCE to attach tasks,
+#    and ignore Android 12+ cpuset_v2_mode mount option so /dev/cpuset mounts cleanly
 def patch_cgroup_c(s):
-    if "!capable(CAP_SYS_ADMIN) && !capable(CAP_SYS_RESOURCE)" in s:
-        return s + "\n"
-    old = """\t\tif (cred->euid &&
+    if "!capable(CAP_SYS_ADMIN) && !capable(CAP_SYS_RESOURCE)" not in s:
+        old = """\t\tif (cred->euid &&
 \t\t    cred->euid != tcred->uid &&
 \t\t    cred->euid != tcred->suid) {"""
-    new = """\t\tif (!capable(CAP_SYS_ADMIN) && !capable(CAP_SYS_RESOURCE) &&
+        new = """\t\tif (!capable(CAP_SYS_ADMIN) && !capable(CAP_SYS_RESOURCE) &&
 \t\t    cred->euid &&
 \t\t    cred->euid != tcred->uid &&
 \t\t    cred->euid != tcred->suid) {"""
-    assert old in s, "attach_task_by_pid cred check not found in kernel/cgroup.c"
-    return s.replace(old, new, 1)
+        assert old in s, "attach_task_by_pid cred check not found in kernel/cgroup.c"
+        s = s.replace(old, new, 1)
+
+    if "cpuset_v2_mode" not in s:
+        old_opt = """\t\tif (!strcmp(token, "noprefix")) {
+\t\t\tset_bit(ROOT_NOPREFIX, &opts->flags);
+\t\t\tcontinue;
+\t\t}"""
+        new_opt = old_opt + """
+\t\tif (!strcmp(token, "cpuset_v2_mode")) {
+\t\t\tcontinue;
+\t\t}"""
+        assert old_opt in s, "noprefix mount option not found in kernel/cgroup.c"
+        s = s.replace(old_opt, new_opt, 1)
+    return s
 
 
 # 5. kernel/cred.c: avoid put_cred_rcu panic under heavy Android 17 thread churn
@@ -656,6 +669,42 @@ static struct notifier_block pa23_panic_blk = {
     return s.replace(old_init, new_init, 1)
 
 
+# 13. fs/proc/base.c: allow any thread in the same thread group to access /proc/self/fd
+# Backport of upstream/bacon 001fabe5 ("proc: Allow threads in same thread group to access /proc/self/fd").
+# Fixes multi-threaded realpath()/readlink("/proc/self/fd/N") in apexd-bootstrap, apexd, mediaextractor, etc.
+def patch_proc_base_c(s):
+    if "same_thread_group(p, current)" in s:
+        return s + "\n"
+    old = """static int proc_fd_permission(struct inode *inode, int mask)
+{
+\tint rv = generic_permission(inode, mask);
+\tif (rv == 0)
+\t\treturn 0;
+\tif (task_pid(current) == proc_pid(inode))
+\t\trv = 0;
+\treturn rv;
+}"""
+    new = """static int proc_fd_permission(struct inode *inode, int mask)
+{
+\tstruct task_struct *p;
+\tint rv;
+
+\trv = generic_permission(inode, mask);
+\tif (rv == 0)
+\t\treturn rv;
+
+\trcu_read_lock();
+\tp = pid_task(proc_pid(inode), PIDTYPE_PID);
+\tif (p && same_thread_group(p, current))
+\t\trv = 0;
+\trcu_read_unlock();
+
+\treturn rv;
+}"""
+    assert old in s, "proc_fd_permission anchor not found in fs/proc/base.c"
+    return s.replace(old, new, 1)
+
+
 PATCHES = [
     ("security/selinux/ss/avtab.h", patch_avtab_h),
     ("security/selinux/ss/avtab.c", patch_avtab_c),
@@ -679,6 +728,7 @@ PATCHES = [
     ("mm/madvise.c", patch_madvise_c),
     ("drivers/md/dm-verity.c", patch_dm_verity_c),
     ("arch/arm/mach-msm/restart.c", patch_restart_c),
+    ("fs/proc/base.c", patch_proc_base_c),
 ]
 
 
