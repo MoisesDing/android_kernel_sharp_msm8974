@@ -229,6 +229,7 @@ jobs:
           grep -q "^CONFIG_CPUSETS=y$" out/.config
           grep -q "^CONFIG_BLK_CGROUP=y$" out/.config
           grep -q "^CONFIG_TMPFS_XATTR=y$" out/.config
+          grep -q "^CONFIG_EXT4_FS_POSIX_ACL=y$" out/.config
           ! grep -q "^CONFIG_RT_GROUP_SCHED=y" out/.config
           ! grep -q "^CONFIG_ANDROID_BINDER_IPC_32BIT=y" out/.config
           ! grep -q "^CONFIG_SDCARD_FS=y" out/.config
