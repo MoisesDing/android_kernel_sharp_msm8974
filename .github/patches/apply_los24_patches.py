@@ -720,6 +720,55 @@ def patch_ptrace_c(s):
     return s.replace(old, new, 1)
 
 
+# 15. arch/arm/kernel/entry-common.S: handle seccomp/ptrace skipped syscalls (scno == -1)
+# Backport of upstream ARM commit 4c0211622854 / 614a0c6d39c5 ("ARM: seccomp: fix skipping syscalls").
+# Without this, Chromium/WebView renderer seccomp-BPF SECCOMP_RET_ERRNO/SECCOMP_RET_TRAP
+# causes syscall_trace() to return -1 (0xffffffff), which falls through to arm_syscall() -> SIGILL
+# ("CrRendererMain: obsolete system call ffffffff").
+def patch_entry_common_S(s):
+    if "__sys_trace_return_skipped" in s:
+        return s + "\n"
+    old = """\tadr\tlr, BSYM(__sys_trace_return)\t@ return address
+\tmov\tscno, r0\t\t\t@ syscall number (possibly new)
+\tadd\tr1, sp, #S_R0 + S_OFF\t\t@ pointer to regs
+\tcmp\tscno, #NR_syscalls\t\t@ check upper syscall limit
+\tldmccia\tr1, {r0 - r3}\t\t\t@ have to reload r0 - r3
+\tldrcc\tpc, [tbl, scno, lsl #2]\t\t@ call sys_* routine
+\tb\t2b
+
+__sys_trace_return:
+\tstr\tr0, [sp, #S_R0 + S_OFF]!\t@ save returned r0
+\tmov\tr2, scno
+\tmov\tr1, sp
+\tmov\tr0, #1\t\t\t\t@ trace exit [IP = 1]
+\tbl\tsyscall_trace
+\tb\tret_slow_syscall"""
+    new = """\tadr\tlr, BSYM(__sys_trace_return)\t@ return address
+\tmov\tscno, r0\t\t\t@ syscall number (possibly new)
+\tadd\tr1, sp, #S_R0 + S_OFF\t\t@ pointer to regs
+\tcmn\tscno, #1\t\t\t@ skip the syscall (scno == -1)?
+\tbeq\t__sys_trace_return_skipped
+\tcmp\tscno, #NR_syscalls\t\t@ check upper syscall limit
+\tldmccia\tr1, {r0 - r3}\t\t\t@ have to reload r0 - r3
+\tldrcc\tpc, [tbl, scno, lsl #2]\t\t@ call sys_* routine
+\tb\t2b
+
+__sys_trace_return:
+\tstr\tr0, [sp, #S_R0 + S_OFF]!\t@ save returned r0
+\tmov\tr2, scno
+\tmov\tr1, sp
+\tmov\tr0, #1\t\t\t\t@ trace exit [IP = 1]
+\tbl\tsyscall_trace
+\tb\tret_slow_syscall
+
+__sys_trace_return_skipped:
+\tmov\twhy, #0\t\t\t\t@ skipped syscall, do not restart
+\tldr\tr0, [sp, #S_R0 + S_OFF]\t\t@ preserve r0 set by seccomp/ptrace
+\tb\t__sys_trace_return"""
+    assert old in s, "__sys_trace anchor not found in arch/arm/kernel/entry-common.S"
+    return s.replace(old, new, 1)
+
+
 PATCHES = [
     ("security/selinux/ss/avtab.h", patch_avtab_h),
     ("security/selinux/ss/avtab.c", patch_avtab_c),
@@ -745,6 +794,7 @@ PATCHES = [
     ("arch/arm/mach-msm/restart.c", patch_restart_c),
     ("fs/proc/base.c", patch_proc_base_c),
     ("kernel/ptrace.c", patch_ptrace_c),
+    ("arch/arm/kernel/entry-common.S", patch_entry_common_S),
 ]
 
 
